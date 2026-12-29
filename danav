@@ -1,0 +1,289 @@
+#!/usr/bin/env bash
+# DanavBox command line. Run ./danav help for usage.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+ENV_FILE="$ROOT/.env"
+CERTS="$ROOT/data/certs"
+
+if [[ -t 1 ]]; then
+    BOLD=$'\e[1m' DIM=$'\e[2m' RED=$'\e[31m' GREEN=$'\e[32m' RESET=$'\e[0m'
+else
+    BOLD='' DIM='' RED='' GREEN='' RESET=''
+fi
+
+info() { printf '%s==>%s %s\n' "$GREEN" "$RESET" "$*"; }
+die() { printf '%sError:%s %s\n' "$RED" "$RESET" "$*" >&2; exit 1; }
+
+usage() {
+    cat <<HELP
+${BOLD}DanavBox${RESET} - local web development stack
+
+Usage: ./danav <command> [arguments]
+
+  up [profiles...]    Start the core stack, plus any of: mail cache tools
+  down                Stop and remove the containers (your data is kept)
+  restart             Recreate the running containers and apply .env changes
+  status              Show containers and URLs
+  ssl                 Create the HTTPS certificate and show how to trust it
+  logs [service]      Follow logs (nginx php mysql mailpit redis adminer)
+
+  shell               Open bash in the PHP container
+  php <args>          Run PHP
+  composer <args>     Run Composer
+  artisan <args>      Run Laravel's artisan from the current project
+  node|npm|npx <args> Run Node.js tools
+
+Inside www/<project>, commands run in that same folder in the container.
+HELP
+}
+
+# --- Settings -----------------------------------------------------------------
+
+# Same order as Compose: shell variable, then .env, then the default.
+setting() {
+    local key=$1 default=$2 value=${!1-}
+    if [[ -z $value && -f $ENV_FILE ]]; then
+        value=$(sed -n "s/^${key}=//p" "$ENV_FILE" | tail -n 1 | tr -d '\r')
+        value=${value%%[[:space:]]#*}
+        value=${value#[\"\']}
+        value=${value%[\"\']}
+    fi
+    printf '%s' "${value:-$default}"
+}
+
+prepare() {
+    [[ $(id -u) -ne 0 ]] || die "Run danav as your normal user, not with sudo."
+    if [[ ! -f $ENV_FILE ]]; then
+        sed -e "s/^DANAV_UID=.*/DANAV_UID=$(id -u)/" \
+            -e "s/^DANAV_GID=.*/DANAV_GID=$(id -g)/" \
+            "$ROOT/.env.example" > "$ENV_FILE"
+        info "Created .env from .env.example"
+    fi
+    # Created here so Docker does not create them as root.
+    mkdir -p "$ROOT/data/mysql" "$CERTS"
+
+    # Accept both "loc" and ".loc", and hand Compose the form nginx expects.
+    SUFFIX=$(setting DANAV_TLD_SUFFIX .loc)
+    SUFFIX=.${SUFFIX#.}
+    export DANAV_TLD_SUFFIX=$SUFFIX
+    [[ $SUFFIX =~ ^(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] \
+        || die "DANAV_TLD_SUFFIX must look like .loc (now: '$SUFFIX')."
+}
+
+compose() {
+    docker compose --project-directory "$ROOT" "$@"
+}
+
+# --- Projects and URLs --------------------------------------------------------
+
+projects() {
+    local dir name
+    for dir in "$ROOT"/www/*/htdocs; do
+        [[ -d $dir ]] || continue
+        name=$(basename "$(dirname "$dir")")
+        # Browsers send host names in lower case, so other names cannot match.
+        if [[ $name =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]]; then
+            printf '%s\n' "$name"
+        fi
+    done
+}
+
+port_part() { # <port> <default port>
+    if [[ $1 != "$2" ]]; then printf ':%s' "$1"; fi
+}
+
+running() { compose --profile '*' ps --services --status running; }
+
+show_urls() {
+    local active name http https scheme port
+    active=$(running)
+    http=$(port_part "$(setting DANAV_HTTP_PORT 80)" 80)
+    https=$(port_part "$(setting DANAV_HTTPS_PORT 443)" 443)
+    if has_cert; then scheme=https port=$https; else scheme=http port=$http; fi
+
+    if grep -qx nginx <<<"$active"; then
+        printf '\n%sProjects%s\n' "$BOLD" "$RESET"
+        while read -r name; do
+            [[ -n $name ]] || continue
+            printf '  %-14s %s://%s%s%s\n' "$name" "$scheme" "$name" "$SUFFIX" "$port"
+            printf '  %-14s %s%s://%s.localhost%s (no hosts entry needed)%s\n' '' \
+                "$DIM" "$scheme" "$name" "$port" "$RESET"
+        done < <(projects)
+    fi
+    if grep -qxE 'mailpit|adminer' <<<"$active"; then
+        printf '\n%sTools%s\n' "$BOLD" "$RESET"
+        if grep -qx mailpit <<<"$active"; then
+            printf '  %-14s http://localhost:%s\n' Mailpit "$(setting DANAV_MAILPIT_PORT 8025)"
+        fi
+        if grep -qx adminer <<<"$active"; then
+            printf '  %-14s http://localhost:%s\n' Adminer "$(setting DANAV_ADMINER_PORT 8080)"
+        fi
+    fi
+}
+
+# --- HTTPS certificates -------------------------------------------------------
+
+has_cert() { [[ -s $CERTS/wildcard.pem && -s $CERTS/wildcard-key.pem ]]; }
+
+# Browsers and curl reject wildcards right below a top-level name, such as *.loc,
+# so every project is also listed by its full name.
+cert_names() {
+    local name
+    printf '%s\n' "*$SUFFIX" "${SUFFIX#.}" '*.localhost' localhost 127.0.0.1
+    for name in $(projects); do
+        printf '%s\n' "$name$SUFFIX" "$name.localhost"
+    done
+}
+
+# Succeeds if the certificate covers every name and is valid for 30 more days.
+cert_is_current() {
+    local covered name
+    has_cert || return 1
+    openssl x509 -in "$CERTS/wildcard.pem" -noout -checkend 2592000 >/dev/null 2>&1 || return 1
+    covered=$(openssl x509 -in "$CERTS/wildcard.pem" -noout -ext subjectAltName \
+        | tr ',' '\n' | sed -nE 's/^ *(DNS|IP Address)://p')
+    while read -r name; do
+        grep -qxF -- "$name" <<<"$covered" || return 1
+    done < <(cert_names)
+}
+
+make_cert() {
+    local names output
+    mapfile -t names < <(cert_names)
+    if ! output=$(mkcert -cert-file "$CERTS/wildcard.pem" \
+        -key-file "$CERTS/wildcard-key.pem" "${names[@]}" 2>&1); then
+        printf '%s\n' "$output" >&2
+        die "mkcert could not create the certificate."
+    fi
+    info "Created a certificate for: ${names[*]}"
+}
+
+require_mkcert() {
+    local answer=''
+    command -v mkcert >/dev/null && return
+    echo "mkcert is not installed. Install it with:"
+    echo "  sudo apt update && sudo apt install -y mkcert"
+    if [[ -t 0 ]]; then
+        read -r -p "Install it now? [y/N] " answer
+    fi
+    [[ $answer == [yY]* ]] || die "Install mkcert, then run ./danav ssl again."
+    sudo apt update && sudo apt install -y mkcert || die "Installing mkcert failed."
+}
+
+# --- Commands -----------------------------------------------------------------
+
+show_ssl() {
+    printf '\n%sHTTPS%s\n' "$BOLD" "$RESET"
+    if ! has_cert; then
+        echo "  Off: no certificate yet. Run: ./danav ssl"
+    elif cert_is_current; then
+        printf '  On: certificate valid until %s\n' \
+            "$(date -d "$(openssl x509 -in "$CERTS/wildcard.pem" -noout -enddate | cut -d= -f2)" +%F)"
+    else
+        echo "  On, but the certificate is expiring or misses a project. Run: ./danav ssl"
+    fi
+}
+
+cmd_up() {
+    local profile flags=()
+    for profile in "$@"; do
+        case $profile in
+            mail | cache | tools) flags+=(--profile "$profile") ;;
+            *) die "Unknown profile '$profile'. Choose from: mail cache tools" ;;
+        esac
+    done
+    # Once HTTPS is set up, keep the certificate in step with the projects.
+    if has_cert && ! cert_is_current && command -v mkcert >/dev/null; then
+        make_cert
+    fi
+
+    info "Starting DanavBox (the first start downloads and builds images)"
+    compose "${flags[@]}" up -d --wait
+    # Load a certificate that changed while nginx was running.
+    if has_cert; then
+        compose exec -T nginx nginx -s reload </dev/null 2>/dev/null
+    fi
+    show_urls
+    show_ssl
+}
+
+cmd_down() { compose --profile '*' down --remove-orphans; }
+
+cmd_restart() {
+    local active profiles=()
+    active=$(running)
+    if grep -qx mailpit <<<"$active"; then profiles+=(mail); fi
+    if grep -qx redis <<<"$active"; then profiles+=(cache); fi
+    if grep -qx adminer <<<"$active"; then profiles+=(tools); fi
+    cmd_down
+    cmd_up "${profiles[@]}"
+}
+
+cmd_status() {
+    if [[ -z $(running) ]]; then
+        echo "DanavBox is not running. Start it with: ./danav up"
+        return
+    fi
+    compose --profile '*' ps --format 'table {{.Name}}\t{{.Status}}\t{{.Ports}}'
+    show_urls
+    show_ssl
+}
+
+cmd_ssl() {
+    local ca
+    [[ $# -eq 0 || ($# -eq 1 && $1 == init) ]] || die "Usage: ./danav ssl [init]"
+    require_mkcert
+
+    info "Trusting the mkcert authority in Ubuntu (this may ask for your password)"
+    mkcert -install || die "mkcert could not install its authority."
+    make_cert
+
+    if running | grep -qx nginx; then
+        info "Restarting danav_nginx"
+        compose up -d --no-deps --force-recreate --wait nginx
+    fi
+
+    ca="$(mkcert -CAROOT)/rootCA.pem"
+    printf '\n%sTrust it in Windows (once)%s\n' "$BOLD" "$RESET"
+    printf '  Authority file: %s\n\n' "$ca"
+    echo "  Run this in PowerShell and choose Yes, then restart your browser:"
+    printf '\n  certutil -user -addstore Root "%s"\n\n' "$(wslpath -w "$ca")"
+    echo "  Never share rootCA-key.pem from the same folder."
+}
+
+cmd_logs() { compose --profile '*' logs --follow --tail 100 "$@"; }
+
+in_php() {
+    local dir=/var/www here flags=()
+    running | grep -qx php || die "DanavBox is not running. Start it with: ./danav up"
+    here=$(pwd -P)
+    if [[ $here == "$ROOT"/www/* ]]; then
+        dir="/var/www/${here#"$ROOT"/www/}"
+    fi
+    [[ -t 0 && -t 1 ]] || flags+=(-T)
+    compose exec "${flags[@]}" --workdir "$dir" php "$@"
+}
+
+main() {
+    local command=${1:-help}
+    if [[ $# -gt 0 ]]; then shift; fi
+    case $command in
+        help | -h | --help) usage; return ;;
+        up | down | restart | status | ssl | logs | shell | php | composer | artisan | node | npm | npx) ;;
+        *) usage >&2; die "Unknown command '$command'." ;;
+    esac
+
+    command -v docker >/dev/null || die "Docker is not installed."
+    docker info >/dev/null 2>&1 || die "Cannot reach Docker. Try: sudo systemctl start docker"
+    prepare
+
+    case $command in
+        up | down | restart | status | ssl | logs) "cmd_$command" "$@" ;;
+        shell) in_php bash "$@" ;;
+        artisan) in_php php artisan "$@" ;;
+        *) in_php "$command" "$@" ;;
+    esac
+}
+
+main "$@"

@@ -1,0 +1,128 @@
+name: danavbox
+
+services:
+  nginx:
+    image: nginx:stable-alpine
+    container_name: danav_nginx
+    restart: unless-stopped
+    ports:
+      - "${DANAV_BIND_IP:-127.0.0.1}:${DANAV_HTTP_PORT:-80}:80"
+      - "${DANAV_BIND_IP:-127.0.0.1}:${DANAV_HTTPS_PORT:-443}:443"
+    environment:
+      DANAV_TLD_SUFFIX: ${DANAV_TLD_SUFFIX:-.loc}
+      DANAV_HTTPS_PORT: ${DANAV_HTTPS_PORT:-443}
+      DANAV_HTTPS_REDIRECT: ${DANAV_HTTPS_REDIRECT:-true}
+      # Only fill in DANAV_* so nginx's own $variables are left alone.
+      NGINX_ENVSUBST_FILTER: ^DANAV_
+    volumes:
+      - ./config/nginx/vhost.conf:/etc/nginx/templates/default.conf.template:ro
+      - ./config/nginx/ssl-check.sh:/docker-entrypoint.d/25-danav-ssl-check.sh:ro
+      - ./data/certs:/etc/nginx/certs:ro
+      - ./www:/var/www:ro
+    depends_on:
+      - php
+    networks:
+      - danav_net
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "80"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+      start_interval: 1s
+
+  php:
+    build:
+      context: ./config/php
+      args:
+        DANAV_PHP_VERSION: ${DANAV_PHP_VERSION:-8.4}
+        DANAV_NODE_VERSION: ${DANAV_NODE_VERSION:-lts}
+        DANAV_UID: ${DANAV_UID:-1000}
+        DANAV_GID: ${DANAV_GID:-1000}
+    # Every build setting is in the tag, so changing one triggers a build.
+    image: danavbox/php:${DANAV_PHP_VERSION:-8.4}-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
+    container_name: danav_php
+    restart: unless-stopped
+    user: "${DANAV_UID:-1000}:${DANAV_GID:-1000}"
+    environment:
+      DANAV_TLD_SUFFIX: ${DANAV_TLD_SUFFIX:-.loc}
+      DANAV_DB_HOST: mysql
+      DANAV_DB_USER: root
+      DANAV_DB_PASSWORD: ${DANAV_DB_ROOT_PASSWORD:-danav}
+    volumes:
+      - ./config/php/custom.ini:/usr/local/etc/php/conf.d/zz-danav.ini:ro
+      - ./www:/var/www
+    networks:
+      - danav_net
+    healthcheck:
+      test: ["CMD", "php", "-r", "@fsockopen('127.0.0.1', 9000) || exit(1);"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+      start_interval: 1s
+
+  mysql:
+    image: ${DANAV_DB_IMAGE:-mariadb:11}
+    container_name: danav_mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DANAV_DB_ROOT_PASSWORD:-danav}
+    volumes:
+      - ./data/mysql:/var/lib/mysql
+    networks:
+      - danav_net
+    healthcheck:
+      # MariaDB images ship mariadb-admin, MySQL images ship mysqladmin.
+      test:
+        - CMD-SHELL
+        - >-
+          $$(command -v mariadb-admin || command -v mysqladmin)
+          ping -h 127.0.0.1 -uroot -p"$$MYSQL_ROOT_PASSWORD" --silent
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+      start_interval: 2s
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: danav_mailpit
+    profiles: [mail]
+    restart: unless-stopped
+    ports:
+      - "${DANAV_BIND_IP:-127.0.0.1}:${DANAV_MAILPIT_PORT:-8025}:8025"
+    networks:
+      - danav_net
+
+  redis:
+    image: redis:alpine
+    container_name: danav_redis
+    profiles: [cache]
+    restart: unless-stopped
+    networks:
+      - danav_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+      start_interval: 1s
+
+  adminer:
+    image: adminer:latest
+    container_name: danav_adminer
+    profiles: [tools]
+    restart: unless-stopped
+    ports:
+      - "${DANAV_BIND_IP:-127.0.0.1}:${DANAV_ADMINER_PORT:-8080}:8080"
+    environment:
+      ADMINER_DEFAULT_SERVER: mysql
+    networks:
+      - danav_net
+
+networks:
+  danav_net:
+    name: danav_net
+    driver: bridge

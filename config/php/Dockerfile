@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1
+ARG DANAV_PHP_VERSION=8.4
+ARG DANAV_NODE_VERSION=lts
+
+FROM node:${DANAV_NODE_VERSION}-slim AS node
+FROM composer:2 AS composer
+FROM mlocati/php-extension-installer:2 AS installer
+
+FROM php:${DANAV_PHP_VERSION}-fpm
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git less unzip
+
+# Picks the right system libraries and extension versions for each PHP version.
+# mysqli is included because WordPress needs it.
+COPY --from=installer /usr/bin/install-php-extensions /usr/local/bin/
+RUN install-php-extensions \
+        bcmath exif gd intl mbstring mysqli opcache pcntl pdo_mysql redis zip
+
+COPY --from=composer /usr/bin/composer /usr/local/bin/composer
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && node --version && npm --version
+
+# Same user and group IDs as the host, so new files belong to you, not root.
+ARG DANAV_UID=1000
+ARG DANAV_GID=1000
+RUN groupadd --non-unique --gid "${DANAV_GID}" danav \
+    && useradd --non-unique --uid "${DANAV_UID}" --gid "${DANAV_GID}" \
+        --create-home --shell /bin/bash danav
+
+WORKDIR /var/www
+USER danav

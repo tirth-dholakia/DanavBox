@@ -1,0 +1,15 @@
+# Local settings
+/.env
+
+# Database files and certificates
+/data/
+
+# Your projects live in their own repositories
+/www/*
+!/www/demo/
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
