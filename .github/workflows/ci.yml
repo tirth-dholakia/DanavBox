@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push makes the older run on the same branch or pull request pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-cli:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install ShellCheck and Zsh
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck zsh
+      - name: Check the syntax
+        run: |
+          bash -n ./danav
+          bash -n scripts/danav-completion.bash
+          zsh -n scripts/danav-completion.bash
+          zsh -n scripts/danav-completion.zsh
+      - name: Run ShellCheck
+        run: shellcheck -S warning ./danav scripts/danav-completion.bash
+
+  validate-compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cp .env.example .env
+      - name: Check the core stack
+        run: docker compose config --quiet
+      - name: Check every optional profile
+        run: >-
+          docker compose
+          --profile php83 --profile php82 --profile php74
+          --profile dns --profile mail --profile cache --profile tools --profile logs
+          --profile storage --profile search --profile postgres
+          config --quiet

@@ -47,6 +47,10 @@ Usage: ${DANAV} <command> [arguments]
 
   doctor              Check that everything works, and show how to fix it
   install             Make danav work from any folder; uninstall undoes it
+  update [--no-pull] [--rebuild]
+                      Get the newest danav with Git (skipped if you changed its
+                      files) and newer images, then run doctor. --no-pull keeps
+                      the images you have; --rebuild also rebuilds PHP's
 
   ssl                 Create the HTTPS certificate and show how to trust it
   logs [service]      Follow logs (nginx php84 php83 php82 php74 mysql mailpit
@@ -407,7 +411,7 @@ require_mkcert() {
         read -r -p "Install it now? [y/N] " answer
     fi
     [[ $answer == [yY]* ]] || die "Install mkcert, then run ${DANAV} ssl again."
-    sudo apt update && sudo apt install -y mkcert || die "Installing mkcert failed."
+    { sudo apt update && sudo apt install -y mkcert; } || die "Installing mkcert failed."
 }
 
 # --- Databases ----------------------------------------------------------------
@@ -468,6 +472,7 @@ check_own_db() {
 }
 
 db_create_sql() { # <name> <charset> <collation or ''>
+    # shellcheck disable=SC2016 # the backticks are SQL quotes
     printf 'CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET %s%s;' "$1" "$2" "${3:+ COLLATE $3}"
 }
 
@@ -984,8 +989,9 @@ cmd_new() {
         die "www/$project already exists. Choose another name, or add --force to replace it."
     fi
     active=$(running)
-    grep -qx nginx <<<"$active" && grep -qx mysql <<<"$active" \
-        || die "DanavBox is not running. Start it with: ${DANAV} up"
+    if ! grep -qx nginx <<<"$active" || ! grep -qx mysql <<<"$active"; then
+        die "DanavBox is not running. Start it with: ${DANAV} up"
+    fi
 
     # From here on, paths and in_php must not depend on the caller's folder.
     cd "$DANAV_ROOT"
@@ -1303,9 +1309,8 @@ doctor_proxies() {
     done < <(proxies)
 }
 
-cmd_doctor() {
+run_doctor() {
     local passed=0 warned=0 failed=0 docker_ok=0 settings_ok=0 active=''
-    [[ $# -eq 0 ]] || die "Usage: $DANAV doctor"
     doctor_core
     if [[ $settings_ok -eq 1 ]]; then
         if [[ $docker_ok -eq 1 ]]; then
@@ -1319,6 +1324,11 @@ cmd_doctor() {
     fi
     printf '\n%s passed, %s warnings, %s failed\n' "$passed" "$warned" "$failed"
     [[ $failed -eq 0 ]]
+}
+
+cmd_doctor() {
+    [[ $# -eq 0 ]] || die "Usage: $DANAV doctor"
+    run_doctor
 }
 
 # --- Removing projects --------------------------------------------------------
@@ -1404,27 +1414,35 @@ completion_link() {
 }
 
 install_completion() {
-    local link file="$DANAV_ROOT/completions/danav.bash"
+    local link file="$DANAV_ROOT/scripts/danav-completion.bash"
     link=$(completion_link)
     if [[ ! -f /usr/share/bash-completion/bash_completion ]]; then
-        printf 'For tab completion in Bash, add this line to ~/.bashrc:\n\n  source "%s"\n\n' "$file"
+        warn "The bash-completion package is missing, so tab completion needs the line below."
     elif [[ -e $link && ! -L $link ]]; then
-        warn "$link is a real file, so tab completion was not set up."
+        warn "$link is a real file, so tab completion needs the line below."
     else
         mkdir -p "$(dirname "$link")"
         ln -sfn "$file" "$link"
         info "Set up tab completion for Bash. It works in new terminals"
     fi
-    if [[ ${SHELL-} == */zsh ]] || command -v zsh >/dev/null; then
-        printf 'For tab completion in Zsh, add this line to the end of ~/.zshrc:\n\n  source "%s"\n\n' \
-            "$DANAV_ROOT/completions/danav.zsh"
-    fi
+    printf '\nTo load tab completion yourself, add one of these lines:\n\n'
+    printf '  ~/.bashrc           source "%s"\n' "$file"
+    printf '  ~/.zshrc (the end)  source "%s"\n\n' "${file%.bash}.zsh"
+}
+
+# Whether the link is ours. The file used to be in completions/.
+own_completion_link() { # <link>
+    [[ -L $1 ]] || return 1
+    case $(readlink "$1") in
+        "$DANAV_ROOT/scripts/danav-completion.bash" | "$DANAV_ROOT/completions/danav.bash") ;;
+        *) return 1 ;;
+    esac
 }
 
 uninstall_completion() {
     local link
     link=$(completion_link)
-    if [[ -L $link && $(readlink "$link") == "$DANAV_ROOT/completions/danav.bash" ]]; then
+    if own_completion_link "$link"; then
         rm -- "$link"
         info "Removed tab completion for Bash"
     fi
@@ -1465,6 +1483,115 @@ cmd_uninstall() {
         || die "$link does not belong to this DanavBox, so it was left alone."
     rm -- "$link"
     info "Removed $link. DanavBox itself is still in $DANAV_ROOT"
+}
+
+# --- Updating -----------------------------------------------------------------
+
+# Brings in new commits, if that is possible without touching your own work.
+update_code() {
+    local branch output reason
+    if [[ $(git -C "$DANAV_ROOT" rev-parse --show-toplevel 2>/dev/null) != "$DANAV_ROOT" ]]; then
+        reason="this folder is not a Git clone"
+    elif ! branch=$(git -C "$DANAV_ROOT" symbolic-ref --quiet --short HEAD); then
+        reason="no branch is checked out"
+    elif [[ -n $(git -C "$DANAV_ROOT" status --porcelain --untracked-files=no) ]]; then
+        reason="there are uncommitted changes. See them with: git -C $DANAV_ROOT status"
+    elif ! git -C "$DANAV_ROOT" rev-parse --verify --quiet '@{upstream}' >/dev/null; then
+        reason="the branch $branch does not follow one on a server"
+    elif output=$(git -C "$DANAV_ROOT" pull --ff-only 2>&1); then
+        return
+    elif ! git -C "$DANAV_ROOT" merge-base --is-ancestor HEAD '@{upstream}' \
+        && ! git -C "$DANAV_ROOT" merge-base --is-ancestor '@{upstream}' HEAD; then
+        reason="the branch $branch has commits of its own, and so does the server"
+    else
+        reason="git pull failed: $(grep -m 1 -E '^(fatal|error):' <<<"$output" || tail -n 1 <<<"$output")"
+    fi
+    warn "Did not update danav itself: $reason"
+}
+
+# Prints "<service> <image>" for each service, with the settings in .env filled in.
+service_images() {
+    compose --profile '*' config | awk '
+        /^[^ ]/ { services = ($1 == "services:") }
+        services && /^  [^ ]/ { name = $1; sub(":$", "", name) }
+        services && /^    image: / { print name, $2 }'
+}
+
+# The ID of the image that a service would start with, or nothing if it is missing.
+wanted_image() { # <service> <output of service_images>
+    docker image inspect --format '{{.Id}}' "$(sed -n "s/^$1 //p" <<<"$2")" 2>/dev/null || true
+}
+
+cmd_update() {
+    local arg pull=1 rebuild=0 from='' head='' failed=0 restart=0 service image images profiles flags=() base=()
+    for arg in "$@"; do
+        case $arg in
+            --no-pull) pull=0 ;;
+            --rebuild) rebuild=1 ;;
+            # Only used below: the commit that this update started from.
+            --updated-from=*) from=${arg#*=} ;;
+            *) die "Unknown option '$arg'. Usage: ${DANAV} update [--no-pull] [--rebuild]" ;;
+        esac
+    done
+
+    if [[ -z $from ]]; then
+        info "Looking for a newer danav"
+        head=$(git -C "$DANAV_ROOT" rev-parse --verify --quiet HEAD 2>/dev/null || true)
+        update_code
+        # The new script does the rest, because it may need other steps.
+        if [[ -n $head && $(git -C "$DANAV_ROOT" rev-parse HEAD) != "$head" ]]; then
+            info "Updated danav. New commits: $(git -C "$DANAV_ROOT" rev-list --count "$head..HEAD")"
+            exec bash "$0" update "$@" "--updated-from=$head"
+        fi
+    elif ! git -C "$DANAV_ROOT" diff --quiet "$from" HEAD -- docker-compose.yml config; then
+        restart=1
+    fi
+
+    mapfile -t profiles < <({ wanted_profiles; running_profiles; } | sort -u)
+    for arg in "${profiles[@]}"; do flags+=(--profile "$arg"); done
+    if [[ $pull -eq 1 ]]; then
+        info "Downloading newer images"
+        compose "${flags[@]}" pull --ignore-buildable \
+            || warn "Not every image could be downloaded. The ones you have still work."
+        base=(--pull)
+    fi
+
+    images=$(service_images)
+    # One at a time, because each build needs a lot of memory.
+    for service in php84 php83 php82 php74 dns; do
+        [[ $service == php84 || " ${profiles[*]} " == *" $service "* ]] || continue
+        if [[ $rebuild -eq 1 && $service == php* ]]; then
+            info "Rebuilding $service"
+        elif [[ -z $(wanted_image "$service" "$images") ]]; then
+            info "Building $service, because its image is missing"
+        else
+            continue
+        fi
+        # Without build details, an image that did not change keeps its ID.
+        if ! compose --profile '*' build --provenance=false "${base[@]}" "$service"; then
+            warn "Could not build $service."
+            failed=1
+        fi
+    done
+
+    if own_completion_link "$(completion_link)"; then
+        ln -sfn "$DANAV_ROOT/scripts/danav-completion.bash" "$(completion_link)"
+    fi
+
+    for service in $(running); do
+        image=$(wanted_image "$service" "$images")
+        if [[ -n $image && $image != "$(docker inspect --format '{{.Image}}' "danav_$service")" ]]; then
+            info "danav_$service still uses its old image"
+            restart=1
+        fi
+    done
+    if [[ $restart -eq 1 ]]; then info "To start using the new version, run: ${DANAV} restart"; fi
+
+    if [[ $failed -eq 1 ]]; then
+        run_doctor || true
+        return 1
+    fi
+    run_doctor
 }
 
 # --- Commands -----------------------------------------------------------------
@@ -1533,22 +1660,25 @@ cmd_down() {
     compose --profile '*' down --remove-orphans
 }
 
-cmd_restart() {
-    local active version profiles=()
-    active=$(running)
-    if grep -qx mailpit <<<"$active"; then profiles+=(mail); fi
-    if grep -qx redis <<<"$active"; then profiles+=(cache); fi
-    if grep -qx adminer <<<"$active"; then profiles+=(tools); fi
-    if grep -qx dozzle <<<"$active"; then profiles+=(logs); fi
-    if grep -qx rustfs <<<"$active"; then profiles+=(storage); fi
-    if grep -qx meilisearch <<<"$active"; then profiles+=(search); fi
-    if grep -qx postgres <<<"$active"; then profiles+=(postgres); fi
-    if grep -qx dns <<<"$active"; then profiles+=(dns); fi
-    for version in 8.3 8.2 7.4; do
-        if grep -qx "$(php_service "$version")" <<<"$active"; then
-            profiles+=("$(php_service "$version")")
-        fi
+# The profiles of the optional services that are running now.
+running_profiles() {
+    local service
+    for service in $(running); do
+        case $service in
+            mailpit) echo mail ;;
+            redis) echo cache ;;
+            adminer) echo tools ;;
+            dozzle) echo logs ;;
+            rustfs) echo storage ;;
+            meilisearch) echo search ;;
+            postgres | dns | php83 | php82 | php74) echo "$service" ;;
+        esac
     done
+}
+
+cmd_restart() {
+    local profiles
+    mapfile -t profiles < <(running_profiles)
     cmd_down
     cmd_up "${profiles[@]}"
 }
@@ -2079,7 +2209,7 @@ complete_words() { # <words after danav...>
     local count=$# last=${*: -1} command=${1-} action=${2-} before=''
     if [[ $count -gt 1 ]]; then before=${*: -2:1}; fi
     if [[ $count -le 1 ]]; then
-        printf '%s\n' up down restart status new rm doctor install uninstall ssl logs dns db pg \
+        printf '%s\n' up down restart status new rm doctor install uninstall update ssl logs dns db pg \
             php-use php-sync proxy share xdebug shell php composer artisan node npm npx help
         return
     fi
@@ -2101,13 +2231,14 @@ complete_words() { # <words after danav...>
             ;;
         php-use) if [[ $count -eq 2 ]]; then projects; elif [[ $count -eq 3 ]]; then printf '%s\n' "${PHP_VERSIONS[@]}"; fi ;;
         ssl) echo init ;;
+        update) printf '%s\n' --no-pull --rebuild ;;
         dns) if [[ $count -eq 2 ]]; then printf '%s\n' init windows test remove; fi ;;
         xdebug)
             if [[ $count -eq 2 ]]; then printf '%s\n' on off status
             elif [[ $count -eq 3 ]]; then printf '%s\n' "${PHP_VERSIONS[@]}"; fi
             ;;
         proxy)
-            if [[ $count -eq 2 ]]; then printf '%s\n' add list remove
+            if [[ $count -eq 2 ]]; then printf '%s\n' add list rm remove
             elif [[ $action =~ ^(remove|rm|add)$ && $count -eq 3 ]]; then proxies | cut -d' ' -f1
             elif [[ $action == add && $last == -* ]]; then echo --force; fi
             ;;
@@ -2257,7 +2388,7 @@ main() {
             case ${1:-help} in help | -h | --help) share_usage; return ;; esac
             ;;
         __complete) complete_words "$@" 2>/dev/null || true; return ;;
-        up | down | restart | status | ssl | dns | pg | logs | new | rm | doctor | install | uninstall | php-use | php-sync | xdebug | shell | php | composer | artisan | node | npm | npx) ;;
+        up | down | restart | status | ssl | dns | pg | logs | rm | doctor | install | uninstall | update | php-use | php-sync | xdebug | shell | php | composer | artisan | node | npm | npx) ;;
         *) usage >&2; die "Unknown command '$command'." ;;
     esac
 
@@ -2272,7 +2403,7 @@ main() {
     prepare
 
     case $command in
-        up | down | restart | status | ssl | dns | db | pg | logs | new | rm | proxy | share | php-use | php-sync | xdebug)
+        up | down | restart | status | ssl | dns | db | pg | logs | new | rm | update | proxy | share | php-use | php-sync | xdebug)
             "cmd_$command" "$@"
             return
             ;;
