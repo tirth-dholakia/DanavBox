@@ -29,7 +29,10 @@ the PHP image. It also creates `.env` from `.env.example`.
 This links `~/.local/bin/danav` to this folder's script. Open a new terminal, and `danav`
 works everywhere: `danav status`, or `danav composer install` inside a project. If the
 command is not found, `install` shows the line to add to your shell's settings.
-`danav uninstall` removes the link and nothing else.
+`danav uninstall` removes what `install` created and nothing else.
+
+`install` also sets up Tab completion for Bash: commands, options, and the names of projects,
+proxies and databases. It works for `danav`, not `./danav`. For Zsh, it prints a line to add.
 
 ## Scaffolding New Projects (`./danav new`)
 
@@ -246,6 +249,28 @@ yours:
   `./danav proxy list` says which.
 - Proxies are kept through `./danav restart`. Each one is a file in `config/nginx/proxies`.
 
+## Share a project online (`./danav share`)
+
+```bash
+./danav share shop                                 # until you press Ctrl+C
+./danav share shop --allow-email asha@example.com  # only these people, with an emailed PIN
+./danav share stop shop                            # from another terminal
+```
+
+Gives a project or proxy a temporary `https://....trycloudflare.com` address through a
+[Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/),
+for webhooks, phones and previews. No account is needed. Cloudflare can take up to 10 minutes to
+publish the address, so wait for "The address works now".
+
+- **Anyone with the address can open the project** unless you use `--allow-email`. PHP errors
+  are shown in full, and can reveal code and passwords.
+- **Webhooks cannot enter a PIN**, so leave `--allow-email` off for them.
+- **The app still sees `shop.loc`.** The public name is in `X-Forwarded-Host`. New WordPress
+  projects handle that. Laravel and older WordPress projects need a few lines, or some links go
+  to `.loc`: see `docs/src/content/docs/features/sharing.md`.
+- **Cloudflare's limits:** for testing only, no uptime guarantee, 200 requests at a time, and no
+  Server-Sent Events.
+
 ## S3 storage, search and PostgreSQL
 
 These use no memory until you start them. Name the ones you want:
@@ -312,9 +337,23 @@ DB_PASSWORD=postgres
 | `./danav db export myapp ./myapp.sql.gz` | Save compressed (or add `--gzip`) |
 | `./danav db drop myapp` | Delete it after asking; `--force` skips the question |
 | `./danav db shell myapp` | Open the MariaDB prompt; the name is optional |
+| `./danav db backup-all [folder]` | Save every database, and PostgreSQL's if it is running |
+| `./danav db gui` | Open Adminer in the Windows browser |
 
 File paths are relative to the folder you are in. Importing replaces tables that are also in
 the file, so export first if you need the old data. Exports never overwrite a file.
+
+`backup-all` writes one `.sql.gz` per database to `data/backups/<date>-<time>`. To restore one,
+import it under a new name and check it before you replace anything:
+
+```bash
+./danav db import myapp_restored data/backups/20260131-120000/mariadb-myapp-20260131-120000.sql.gz
+
+# PostgreSQL
+docker compose exec postgres createdb -U postgres myapp_restored
+gunzip -c data/backups/20260131-120000/postgres-myapp-20260131-120000.sql.gz \
+  | docker compose exec -T postgres psql -U postgres myapp_restored
+```
 
 ## Commands
 
@@ -335,6 +374,7 @@ the file, so export first if you need the old data. Exports never overwrite a fi
 | `./danav php-use <project> <version>` | Set a project's PHP version |
 | `./danav php-sync` | Apply `.php-version` files you edited |
 | `./danav proxy add`, `list`, `remove` | Give a development server its own address |
+| `./danav share <project>` | Give a project a temporary public address |
 | `./danav xdebug on`, `off`, `status` | Switch step debugging for VS Code |
 | `./danav logs [service]` | Follow logs |
 | `./danav shell` | Open bash in the PHP container |

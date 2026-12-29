@@ -58,6 +58,7 @@ Usage: ${DANAV} <command> [arguments]
   dns remove          Stop it and show how to disconnect Windows
 
   db <command>        Manage databases: list create drop import export shell
+                      backup-all gui
                       Details: ${DANAV} db --help
   pg shell [name]     Open the PostgreSQL prompt (after: ${DANAV} up postgres)
 
@@ -67,6 +68,8 @@ Usage: ${DANAV} <command> [arguments]
 
   proxy <command>     Give a Node.js, Python or other development server its own
                       address: add list remove. Details: ${DANAV} proxy --help
+  share <project>     Give a project or proxy a temporary public address, for
+                      webhooks and previews. Details: ${DANAV} share --help
 
   xdebug on|off|status [version]
                       Switch step debugging for VS Code; PHP is faster with it off
@@ -219,6 +222,13 @@ show_urls() {
         if [[ -n $(proxies) ]]; then
             printf '\n%sProxies%s\n' "$BOLD" "$RESET"
             proxy_list
+        fi
+        if [[ -n $(shares) ]]; then
+            printf '\n%sShared publicly%s\n' "$BOLD" "$RESET"
+            while read -r name; do
+                printf '  %-14s %s  (stop: %s share stop %s)\n' "$name" \
+                    "$(share_url "$name" || echo 'no address yet')" "$DANAV" "$name"
+            done < <(shares)
         fi
     fi
     if grep -qxE 'mailpit|adminer|dozzle|rustfs|meilisearch|postgres' <<<"$active"; then
@@ -413,6 +423,9 @@ ${BOLD}Database commands${RESET}
                                                 Creates the database if needed
   ${DANAV} db export <name> [file] [--gzip]      Default: ./<name>-<date>-<time>.sql
   ${DANAV} db shell [name]                       Open the MariaDB prompt
+  ${DANAV} db backup-all [folder]                Save every database, and PostgreSQL's if it
+                                                is running. Default: data/backups/<date>-<time>
+  ${DANAV} db gui                                Open Adminer in the browser
 HELP
 }
 
@@ -458,11 +471,15 @@ db_create_sql() { # <name> <charset> <collation or ''>
     printf 'CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET %s%s;' "$1" "$2" "${3:+ COLLATE $3}"
 }
 
+db_names() {
+    db_query "SELECT schema_name FROM information_schema.schemata
+        WHERE schema_name NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys')
+        ORDER BY schema_name"
+}
+
 db_list() {
     local names
-    names=$(db_query "SELECT schema_name FROM information_schema.schemata
-        WHERE schema_name NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys')
-        ORDER BY schema_name")
+    names=$(db_names)
     if [[ -n $names ]]; then
         printf '%s\n' "$names"
     else
@@ -600,11 +617,98 @@ db_shell() {
     db_run client "$@"
 }
 
+# pg_run <psql|pg_dump> <arguments...>
+pg_run() {
+    # shellcheck disable=SC2016 # expanded by the container's shell
+    compose exec -T postgres sh -c 'tool=$1; shift; exec "$tool" --username="$POSTGRES_USER" "$@"' \
+        sh "$@" </dev/null
+}
+
+pg_export() { # <name> <file.sql.gz>
+    check_db_name "$1"
+    [[ ! -e $2 ]] || die "'$2' already exists."
+    if ! pg_run pg_dump "$1" | gzip -c > "$2.partial"; then
+        rm -f -- "$2.partial"
+        die "The export failed."
+    fi
+    mv -- "$2.partial" "$2"
+    info "Exported '$1' to $2 ($(du -h -- "$2" | cut -f1))"
+}
+
+db_backup-all() {
+    local stamp folder kind name names file saved=0 bad=() jobs=()
+    [[ $# -le 1 && ${1-} != -* ]] || die "Usage: ${DANAV} db backup-all [folder]"
+    stamp=$(date +%Y%m%d-%H%M%S)
+    folder=${1:-$DANAV_ROOT/data/backups/$stamp}
+
+    names=$(db_names) || die "Could not list the MariaDB databases."
+    while IFS= read -r name; do
+        if [[ -n $name ]]; then jobs+=("mariadb $name"); fi
+    done <<<"$names"
+    if grep -qx postgres <<<"$(running)"; then
+        names=$(pg_run psql --dbname=postgres --tuples-only --no-align \
+            --command='SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname') \
+            || die "Could not list the PostgreSQL databases."
+        while IFS= read -r name; do
+            if [[ -n $name ]]; then jobs+=("postgres $name"); fi
+        done <<<"$names"
+    # PostgreSQL takes over the folder's ownership when it first starts.
+    elif [[ -d $DANAV_ROOT/data/postgres && ! -O $DANAV_ROOT/data/postgres ]]; then
+        warn "PostgreSQL has data but is not running, so it is NOT in this backup. Start it with: ${DANAV} up postgres"
+    fi
+    if [[ ${#jobs[@]} -eq 0 ]]; then
+        info "There are no databases to back up"
+        return
+    fi
+
+    mkdir -p -- "$folder" || die "Could not create the folder '$folder'."
+    # One database that fails should not stop the rest, so each has its own subshell.
+    for name in "${jobs[@]}"; do
+        kind=${name%% *} name=${name#* }
+        file="$folder/$kind-$name-$stamp.sql.gz"
+        if [[ $kind == mariadb ]]; then
+            (db_export "$name" "$file") || { bad+=("$kind: $name"); continue; }
+        else
+            (pg_export "$name" "$file") || { bad+=("$kind: $name"); continue; }
+        fi
+        if gzip -t -- "$file" 2>/dev/null; then
+            saved=$((saved + 1))
+        else
+            bad+=("$kind: $name (damaged file)")
+        fi
+    done
+
+    printf '\n%sSaved %s of %s databases%s in %s\n' "$BOLD" "$saved" "${#jobs[@]}" "$RESET" "$folder"
+    if [[ ${#bad[@]} -gt 0 ]]; then
+        printf '  %sFailed:%s %s\n' "$RED" "$RESET" "${bad[@]}"
+        return 1
+    fi
+}
+
+# The Windows browser, when DanavBox runs in WSL.
+open_browser() { # <url>
+    # explorer.exe reports an error even when it works.
+    if command -v explorer.exe >/dev/null; then explorer.exe "$1" >/dev/null 2>&1 || true; fi
+}
+
+db_gui() {
+    local url
+    [[ $# -eq 0 ]] || die "Usage: ${DANAV} db gui"
+    if ! grep -qx adminer <<<"$(running)"; then
+        info "Starting Adminer"
+        compose --profile tools up -d --no-deps --wait adminer
+    fi
+    url="http://localhost:$(setting DANAV_ADMINER_PORT 8080)"
+    printf 'Adminer: %s\n' "$url"
+    echo "Log in with server mysql, user root and DANAV_DB_ROOT_PASSWORD from .env."
+    open_browser "$url"
+}
+
 cmd_db() {
     local action=$1
     shift
     case $action in
-        list | create | drop | import | export | shell) ;;
+        list | create | drop | import | export | shell | backup-all | gui) ;;
         *) die "Unknown command 'db $action'. See: ${DANAV} db --help" ;;
     esac
     grep -qx mysql <<<"$(running)" || die "The database is not running. Start it with: ${DANAV} up"
@@ -813,6 +917,12 @@ if ( ! in_array( preg_replace( '/:\\d+\$/', '', \$danav_host ), array( '$project
 	\$danav_host = '$project$suffix';
 }
 \$danav_scheme = PHP_SAPI === 'cli' || ( \$_SERVER['HTTPS'] ?? '' ) === 'on' ? 'https' : 'http';
+/* The public address, while `danav share` is on. */
+if ( preg_match( '/^[a-z0-9-]+\\.trycloudflare\\.com\$/D', \$_SERVER['HTTP_X_FORWARDED_HOST'] ?? '' ) ) {
+	\$danav_host = \$_SERVER['HTTP_X_FORWARDED_HOST'];
+	\$danav_scheme = 'https';
+	\$_SERVER['HTTPS'] = 'on';
+}
 define( 'WP_HOME', "\$danav_scheme://\$danav_host" );
 define( 'WP_SITEURL', WP_HOME );
 
@@ -1267,6 +1377,7 @@ cmd_rm() {
 
     # The caller may be inside the folder that is about to go.
     cd "$DANAV_ROOT"
+    stop_share "$project"
     if [[ $has_dir -eq 1 ]]; then
         rm -rf -- "${DANAV_ROOT:?}/www/${project:?}" \
             || die "Could not delete all of www/$project. Check who owns the files in it."
@@ -1286,6 +1397,39 @@ cmd_rm() {
 
 # --- Installing the command ---------------------------------------------------
 
+# Bash loads this file by itself when the bash-completion package is there.
+completion_link() {
+    printf '%s/completions/danav' \
+        "${BASH_COMPLETION_USER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion}"
+}
+
+install_completion() {
+    local link file="$DANAV_ROOT/completions/danav.bash"
+    link=$(completion_link)
+    if [[ ! -f /usr/share/bash-completion/bash_completion ]]; then
+        printf 'For tab completion in Bash, add this line to ~/.bashrc:\n\n  source "%s"\n\n' "$file"
+    elif [[ -e $link && ! -L $link ]]; then
+        warn "$link is a real file, so tab completion was not set up."
+    else
+        mkdir -p "$(dirname "$link")"
+        ln -sfn "$file" "$link"
+        info "Set up tab completion for Bash. It works in new terminals"
+    fi
+    if [[ ${SHELL-} == */zsh ]] || command -v zsh >/dev/null; then
+        printf 'For tab completion in Zsh, add this line to the end of ~/.zshrc:\n\n  source "%s"\n\n' \
+            "$DANAV_ROOT/completions/danav.zsh"
+    fi
+}
+
+uninstall_completion() {
+    local link
+    link=$(completion_link)
+    if [[ -L $link && $(readlink "$link") == "$DANAV_ROOT/completions/danav.bash" ]]; then
+        rm -- "$link"
+        info "Removed tab completion for Bash"
+    fi
+}
+
 cmd_install() {
     local link="$HOME/.local/bin/danav" target="$DANAV_ROOT/danav" old='' rc=.bashrc
     [[ $# -eq 0 ]] || die "Usage: $DANAV install"
@@ -1296,6 +1440,7 @@ cmd_install() {
     ln -sfn "$target" "$link"
     info "Linked $link to $target"
     if [[ -n $old && $old != "$target" ]]; then info "It used to point to $old"; fi
+    install_completion
 
     if [[ ":$PATH:" == *":$HOME/.local/bin:"* ]]; then
         info "You can now run danav from any folder"
@@ -1311,6 +1456,7 @@ cmd_install() {
 cmd_uninstall() {
     local link="$HOME/.local/bin/danav"
     [[ $# -eq 0 ]] || die "Usage: $DANAV uninstall"
+    uninstall_completion
     if [[ ! -e $link && ! -L $link ]]; then
         info "danav is not installed in ~/.local/bin; nothing to remove"
         return
@@ -1381,7 +1527,11 @@ cmd_up() {
     show_dns
 }
 
-cmd_down() { compose --profile '*' down --remove-orphans; }
+cmd_down() {
+    local name
+    for name in $(shares); do stop_share "$name"; done
+    compose --profile '*' down --remove-orphans
+}
 
 cmd_restart() {
     local active version profiles=()
@@ -1729,6 +1879,7 @@ proxy_remove() {
     [[ -e $file ]] || die "There is no proxy '$1'. See: ${DANAV} proxy list"
     grep -q "^$1 " <<<"$(proxies)" \
         || die "danav did not write config/nginx/proxies/$1.conf, so it will not delete it."
+    stop_share "$1"
     old=$(< "$file")
     rm -f -- "$file"
     if grep -qx nginx <<<"$(running)"; then apply_proxy "$1" "$old"; fi
@@ -1752,6 +1903,249 @@ cmd_proxy() {
             ;;
         *) die "Unknown command 'proxy $action'. See: ${DANAV} proxy --help" ;;
     esac
+}
+
+# --- Sharing ------------------------------------------------------------------
+
+share_usage() {
+    cat <<HELP
+${BOLD}Share a project on the internet${RESET}
+
+  ${DANAV} share <project> [--allow-email <email>]...
+  ${DANAV} share stop <project>
+
+Gives a project in www/ or a proxy a temporary https://....trycloudflare.com address,
+through a Cloudflare Quick Tunnel. You don't need an account. It stops when you press
+Ctrl+C or close the terminal, and the next one gets another address.
+
+  --allow-email <email>   Only let this person in, with a PIN sent to their address.
+                          Repeat it for more people. *@example.com allows a domain.
+                          Leave it out for webhooks: they cannot enter a PIN.
+
+Without --allow-email, anyone who has the address can open the project.
+HELP
+}
+
+# Names that are shared now, from the label on each tunnel's container.
+shares() { docker ps --filter label=danav.share --format '{{.Label "danav.share"}}' 2>/dev/null; }
+
+# Asks the tunnel through nginx, because its port is not open on this PC.
+share_ask() { # <project> <path>
+    local ip
+    ip=$(docker inspect --format '{{(index .NetworkSettings.Networks "danav_net").IPAddress}}' \
+        "danav_share_$1" 2>/dev/null) || return 1
+    docker exec danav_nginx wget -q -T 3 -O - "http://$ip:20241/$2" 2>/dev/null
+}
+
+share_url() { # <project>
+    local answer
+    answer=$(share_ask "$1" quicktunnel) || return 1
+    [[ $answer =~ \"hostname\":\"([a-z0-9.-]+)\" ]] || return 1
+    printf 'https://%s' "${BASH_REMATCH[1]}"
+}
+
+# Whether Cloudflare has published the address yet. This asks its own name servers: asking
+# the usual ones too early makes them remember for a minute that it does not exist.
+share_published() { # <url> <name server>
+    docker exec danav_nginx nslookup -type=a "${1#https://}" "$2" 2>/dev/null \
+        | grep -A2 '^Name:' | grep '^Address' >/dev/null
+}
+
+stop_share() { # <project>
+    if docker stop --time 5 "danav_share_$1" >/dev/null 2>&1; then info "Stopped sharing $1"; fi
+}
+
+# Runs when `danav share` ends for any reason, also when its terminal is closed.
+end_share() {
+    docker rm --force "danav_share_$SHARED" >/dev/null 2>&1 || true
+    rm -f -- "$SHARE_LOG"
+}
+
+# The tunnel's own errors, without the addresses given to --allow-email.
+share_errors() { grep -E ' (ERR|FTL) |^docker:|rror' "$SHARE_LOG" | sed -E 's/[^ ,"[]+@[^ ,"]+/<email>/g' | tail -n 5 >&2 || true; }
+
+cmd_share() {
+    local arg project='' emails=() image=cloudflare/cloudflared:latest version pid url='' try server
+    local origin=http://nginx:80 flags=()
+    if [[ ${1-} == stop ]]; then
+        [[ $# -eq 2 ]] || die "Usage: ${DANAV} share stop <project>"
+        grep -qxF -- "$2" <<<"$(shares)" || die "'$2' is not shared."
+        stop_share "$2"
+        return
+    fi
+    while [[ $# -gt 0 ]]; do
+        arg=$1
+        shift
+        case $arg in
+            --allow-email)
+                [[ $# -gt 0 ]] || die "Give an email address after --allow-email."
+                emails+=("$1")
+                shift
+                ;;
+            --allow-email=*) emails+=("${arg#*=}") ;;
+            -*) die "Unknown option '$arg'. See: ${DANAV} share --help" ;;
+            *) [[ -z $project ]] || die "Give one project name."; project=$arg ;;
+        esac
+    done
+    [[ -n $project ]] || die "Usage: ${DANAV} share <project> [--allow-email <email>]..."
+    for arg in "${emails[@]}"; do
+        [[ $arg =~ ^(\*|[A-Za-z0-9._%+-]+)@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] \
+            || die "Invalid email address '$arg'. Use name@example.com, or '*@example.com' for a whole domain."
+        flags+=(--allowed-mail "$arg")
+    done
+    [[ $project != demo ]] \
+        || die "demo is the DanavBox dashboard. It shows details of your PC, so danav will not share it."
+    grep -qxF -- "$project" <<<"$(projects; proxies | cut -d' ' -f1)" \
+        || die "No project or proxy '$project'. See: ${DANAV} status"
+    grep -qx nginx <<<"$(running)" || die "DanavBox is not running. Start it with: ${DANAV} up"
+    if grep -qxF -- "$project" <<<"$(shares)"; then
+        die "'$project' is already shared: $(share_url "$project" || true). To end that: ${DANAV} share stop $project"
+    fi
+
+    # Always the newest, because old versions stop working or miss options.
+    docker pull --quiet "$image" >/dev/null 2>&1 \
+        || docker image inspect "$image" >/dev/null 2>&1 \
+        || die "Could not download $image. Check your internet connection."
+    if [[ ${#emails[@]} -gt 0 ]] \
+        && ! grep -q -- --allowed-mail <<<"$(docker run --rm "$image" tunnel --help 2>&1)"; then
+        version=$(docker run --rm "$image" --version 2>/dev/null || true)
+        die "--allow-email needs cloudflared 2026.9.2 or later, and this is '$version'. Update it with: docker pull $image"
+    fi
+
+    if [[ ${#emails[@]} -gt 0 ]]; then
+        warn "This puts $project on the internet. Only the addresses you gave can open it, with an emailed PIN."
+    else
+        warn "This puts $project on the internet. Anyone who has the address can open it."
+    fi
+    if [[ -d $DANAV_ROOT/www/$project ]]; then
+        echo "PHP errors are shown in full here, and can reveal code and passwords." >&2
+        if [[ $(xdebug_state "$(project_php "$project")") == ON ]]; then
+            warn "Xdebug is on, so visitors could start it. Switch it off with: ${DANAV} xdebug off"
+        fi
+    fi
+
+    # http://<project>.loc redirects to https, so use that when it is there.
+    if has_cert; then origin=https://nginx:443 flags+=(--no-tls-verify); fi
+    SHARED=$project SHARE_LOG=$(mktemp)
+    trap end_share EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    info "Opening a tunnel to $project$SUFFIX"
+    # Docker keeps no log of it, because the options contain the email addresses.
+    docker run --rm --name "danav_share_$project" --label "danav.share=$project" \
+        --network danav_net --log-driver none "$image" \
+        tunnel --no-autoupdate --metrics 0.0.0.0:20241 --grace-period 2s --url "$origin" \
+        --http-host-header "$project$SUFFIX" "${flags[@]}" </dev/null >"$SHARE_LOG" 2>&1 &
+    pid=$!
+    for ((try = 0; try < 60; try++)); do
+        kill -0 "$pid" 2>/dev/null || break
+        if url=$(share_url "$project") && share_ask "$project" ready >/dev/null; then break; fi
+        url=''
+        sleep 1
+    done
+    if [[ -z $url ]]; then
+        share_errors
+        die "The tunnel did not start. Check your internet connection and try again."
+    fi
+
+    printf '\n  %s%s%s\n\n' "$BOLD" "$url" "$RESET"
+    echo "Cloudflare is still publishing this address, which can take up to 10 minutes."
+    echo "Wait for the next message before you open it. Press Ctrl+C to stop sharing."
+    server=$(docker exec danav_nginx nslookup -type=ns trycloudflare.com 2>/dev/null \
+        | sed -n 's/.*nameserver = //p' | head -n 1 || true)
+    for ((try = 0; try < 200; try++)); do
+        kill -0 "$pid" 2>/dev/null || break
+        if [[ -n $server ]] && share_published "$url" "$server"; then
+            info "The address works now"
+            break
+        fi
+        sleep 3
+    done
+    if [[ $try -eq 200 ]]; then warn "The address is still not published. Leave this open, or start again."; fi
+    if ! wait "$pid"; then
+        share_errors
+        die "The tunnel closed unexpectedly."
+    fi
+    info "$project is no longer shared"
+}
+
+# --- Tab completion -----------------------------------------------------------
+
+# Prints suggestions for the last word, one per line; "@files" stands for file names.
+# The shells call this on every Tab, so it has to be quick and must not fail loudly.
+complete_words() { # <words after danav...>
+    local count=$# last=${*: -1} command=${1-} action=${2-} before=''
+    if [[ $count -gt 1 ]]; then before=${*: -2:1}; fi
+    if [[ $count -le 1 ]]; then
+        printf '%s\n' up down restart status new rm doctor install uninstall ssl logs dns db pg \
+            php-use php-sync proxy share xdebug shell php composer artisan node npm npx help
+        return
+    fi
+    case $command in
+        up) printf '%s\n' mail cache tools logs dns storage search postgres php83 php82 php74 ;;
+        logs) printf '%s\n' nginx php84 php83 php82 php74 mysql mailpit redis adminer dozzle dns \
+            rustfs meilisearch postgres ;;
+        new)
+            if [[ $last == -* ]]; then
+                printf '%s\n' --type={php,laravel,wordpress} "${PHP_VERSIONS[@]/#/--php=}" --db --no-db --force
+            fi
+            ;;
+        rm)
+            if [[ $last == -* ]]; then
+                printf '%s\n' --drop-db --force
+            else
+                projects | grep -vx demo
+            fi
+            ;;
+        php-use) if [[ $count -eq 2 ]]; then projects; elif [[ $count -eq 3 ]]; then printf '%s\n' "${PHP_VERSIONS[@]}"; fi ;;
+        ssl) echo init ;;
+        dns) if [[ $count -eq 2 ]]; then printf '%s\n' init windows test remove; fi ;;
+        xdebug)
+            if [[ $count -eq 2 ]]; then printf '%s\n' on off status
+            elif [[ $count -eq 3 ]]; then printf '%s\n' "${PHP_VERSIONS[@]}"; fi
+            ;;
+        proxy)
+            if [[ $count -eq 2 ]]; then printf '%s\n' add list remove
+            elif [[ $action =~ ^(remove|rm|add)$ && $count -eq 3 ]]; then proxies | cut -d' ' -f1
+            elif [[ $action == add && $last == -* ]]; then echo --force; fi
+            ;;
+        share)
+            if [[ $action == stop && $count -eq 3 ]]; then shares
+            elif [[ $last == -* ]]; then echo --allow-email
+            elif [[ $before != --allow-email ]]; then
+                projects | grep -vx demo
+                proxies | cut -d' ' -f1
+                if [[ $count -eq 2 ]]; then echo stop; fi
+            fi
+            ;;
+        db)
+            case $count:$action in
+                2:*) printf '%s\n' list create drop import export shell backup-all gui ;;
+                3:drop | 3:import | 3:export | 3:shell) complete_databases ;;
+                *:import | *:export | 3:backup-all) echo @files ;;
+            esac
+            ;;
+        pg)
+            # shellcheck disable=SC2016 # expanded by the container's shell
+            if [[ $count -eq 2 ]]; then echo shell
+            elif [[ $count -eq 3 ]]; then
+                timeout 2 docker exec danav_postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -Atc "SELECT datname FROM pg_database WHERE NOT datistemplate"'
+            fi
+            ;;
+        shell | php | composer | artisan | node | npm | npx)
+            if [[ $count -eq 2 ]]; then printf '%s\n' "${PHP_VERSIONS[@]}"; fi
+            echo @files
+            ;;
+    esac
+}
+
+complete_databases() {
+    # shellcheck disable=SC2016 # expanded by the container's shell
+    timeout 2 docker exec danav_mysql sh -c 'MYSQL_PWD=$MYSQL_ROOT_PASSWORD \
+        exec "$(command -v mariadb || command -v mysql)" -uroot -BNe "SHOW DATABASES"' \
+        | grep -vxE 'information_schema|performance_schema|mysql|sys'
 }
 
 # --- Xdebug -------------------------------------------------------------------
@@ -1859,6 +2253,10 @@ main() {
         proxy)
             case ${1:-help} in help | -h | --help) proxy_usage; return ;; esac
             ;;
+        share)
+            case ${1:-help} in help | -h | --help) share_usage; return ;; esac
+            ;;
+        __complete) complete_words "$@" 2>/dev/null || true; return ;;
         up | down | restart | status | ssl | dns | pg | logs | new | rm | doctor | install | uninstall | php-use | php-sync | xdebug | shell | php | composer | artisan | node | npm | npx) ;;
         *) usage >&2; die "Unknown command '$command'." ;;
     esac
@@ -1874,7 +2272,7 @@ main() {
     prepare
 
     case $command in
-        up | down | restart | status | ssl | dns | db | pg | logs | new | rm | proxy | php-use | php-sync | xdebug)
+        up | down | restart | status | ssl | dns | db | pg | logs | new | rm | proxy | share | php-use | php-sync | xdebug)
             "cmd_$command" "$@"
             return
             ;;
