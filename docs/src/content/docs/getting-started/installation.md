@@ -58,13 +58,13 @@ Use `./danav up` rather than `docker compose up`. It creates files that nginx ne
 ./danav install
 ```
 
-This links `~/.local/bin/danav` to the script in this folder. Open a new terminal and try:
+This links `~/.local/bin/danav` to the script in this folder, and sets up [Tab completion](/DanavBox/reference/cli-reference/#tab-completion). Open a new terminal and try:
 
 ```bash
 danav status
 ```
 
-If the command is not found, add the line that `install` printed to your shell's settings. `danav uninstall` removes the link and nothing else.
+If the command is not found, add the line that `install` printed to your shell's settings. `danav uninstall` removes what `install` created and nothing else.
 
 The rest of this documentation writes `danav`. If you skip this step, use `./danav` from the DanavBox folder instead.
 

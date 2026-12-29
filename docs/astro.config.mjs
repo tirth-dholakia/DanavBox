@@ -32,6 +32,7 @@ export default defineConfig({
             'features/multi-php',
             'features/wildcard-dns',
             'features/reverse-proxy',
+            'features/sharing',
             'features/xdebug-logging',
           ],
         },

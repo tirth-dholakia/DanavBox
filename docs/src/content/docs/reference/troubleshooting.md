@@ -55,6 +55,8 @@ Your addresses then include the port, such as `http://demo.localhost:8000`. For 
 
 **"Nothing answers on port …"**: a [proxied](/DanavBox/features/reverse-proxy/) development server is stopped, or only listens on `localhost`. `danav proxy list` tells you which.
 
+**A shared address does not open**: wait until `danav share` says "The address works now", then a minute more if you had already tried it. If pages open but links go to `.loc`, see [Share a project online](/DanavBox/features/sharing/#links-that-go-to-loc).
+
 **`.loc` does not open, but `.localhost` does**: `.loc` needs [wildcard DNS](/DanavBox/features/wildcard-dns/). If you have set it up, run `danav dns test`.
 
 ## HTTPS

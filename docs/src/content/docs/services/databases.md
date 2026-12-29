@@ -44,6 +44,8 @@ The stack must be running.
 | `danav db export myapp ./myapp.sql.gz` | Save compressed, or add `--gzip` |
 | `danav db drop myapp` | Delete it after asking; `--force` skips the question |
 | `danav db shell myapp` | Open the MariaDB prompt; the name is optional |
+| `danav db backup-all` | Save every database to its own file |
+| `danav db gui` | Open Adminer in the browser |
 
 File paths are relative to the folder you are in.
 
@@ -63,6 +65,29 @@ Importing replaces tables that are also in the file, so export first if you need
 
 Exports include routines and triggers, and never overwrite a file.
 
+### Back up everything
+
+```bash
+danav db backup-all                 # to data/backups/<date>-<time>
+danav db backup-all ~/my-backups    # or a folder you choose
+```
+
+Each database gets its own `.sql.gz` file, such as `mariadb-myapp-20260131-120000.sql.gz`, and each file is checked. PostgreSQL databases are included when PostgreSQL is running. If one database fails, the others are still saved, and the command ends with an error.
+
+Restore one database at a time. A new name lets you look at the data before you replace anything:
+
+```bash
+danav db import myapp_restored data/backups/20260131-120000/mariadb-myapp-20260131-120000.sql.gz
+```
+
+For PostgreSQL, from the DanavBox folder:
+
+```bash
+docker compose exec postgres createdb -U postgres myapp_restored
+gunzip -c data/backups/20260131-120000/postgres-myapp-20260131-120000.sql.gz \
+  | docker compose exec -T postgres psql -U postgres myapp_restored
+```
+
 ### System databases
 
 `danav` does not create, import into or drop `mysql`, `sys`, `information_schema` or `performance_schema`.
@@ -72,7 +97,7 @@ Exports include routines and triggers, and never overwrite a file.
 Adminer is an optional web page for browsing your data:
 
 ```bash
-danav up tools
+danav db gui
 ```
 
-Open [http://localhost:8080](http://localhost:8080) and log in with server `mysql`, user `root` and your password.
+This starts Adminer if needed and opens [http://localhost:8080](http://localhost:8080) in your Windows browser. `danav up tools` only starts it. Log in with server `mysql`, user `root` and your password.

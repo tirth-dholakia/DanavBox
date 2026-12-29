@@ -9,7 +9,7 @@ danav <command> [arguments]
 
 Use `./danav` from the DanavBox folder if you have not run [`danav install`](#install-and-uninstall). Run `danav` as your normal user, not with `sudo`.
 
-`danav help` lists the commands, as do `danav --help`, `danav -h` and `danav` on its own. `danav new --help`, `danav db --help` and `danav proxy --help` show more about those three.
+`danav help` lists the commands, as do `danav --help`, `danav -h` and `danav` on its own. `danav new --help`, `danav db --help`, `danav proxy --help` and `danav share --help` show more about those four.
 
 ## Stack
 
@@ -33,7 +33,7 @@ It also updates the HTTPS certificate if needed, applies `.php-version` files, w
 danav down
 ```
 
-Stops and removes all containers. Your projects and databases are kept.
+Stops and removes all containers, and ends every share. Your projects and databases are kept.
 
 ### `restart`
 
@@ -41,7 +41,7 @@ Stops and removes all containers. Your projects and databases are kept.
 danav restart
 ```
 
-Recreates the running containers and applies `.env` changes. Optional services that are running stay on.
+Recreates the running containers and applies `.env` changes. Optional services that are running stay on. Shares end.
 
 ### `status`
 
@@ -49,7 +49,7 @@ Recreates the running containers and applies `.env` changes. Optional services t
 danav status
 ```
 
-Shows the containers, project and proxy addresses, HTTPS and DNS. For optional services that are running, it shows their addresses, and the logins of RustFS, Meilisearch and PostgreSQL.
+Shows the containers, project and proxy addresses, public shares, HTTPS and DNS. For optional services that are running, it shows their addresses, and the logins of RustFS, Meilisearch and PostgreSQL.
 
 ### `logs`
 
@@ -129,6 +129,15 @@ Applies `.php-version` files that you edited yourself, and lists every project's
 
 See [Node.js, Python and other servers](/DanavBox/features/reverse-proxy/).
 
+## Sharing
+
+| Command | What it does |
+|---|---|
+| `danav share <project> [--allow-email <email>]...` | Give a project or proxy a temporary public address, until you press Ctrl+C. `--allow-email` only lets those people in, with an emailed PIN. |
+| `danav share stop <project>` | Stop a share from another terminal. |
+
+See [Share a project online](/DanavBox/features/sharing/).
+
 ## Xdebug
 
 | Command | What it does |
@@ -172,6 +181,8 @@ danav db <command>
 | `import <name> <file>` | Import a `.sql` or `.sql.gz` file, creating the database if needed. |
 | `export <name> [file] [--gzip]` | Export a database. Default file: `./<name>-<date>-<time>.sql` |
 | `shell [name]` | Open the MariaDB prompt. |
+| `backup-all [folder]` | Save every MariaDB database, and PostgreSQL's if it is running, as `.sql.gz`. Default folder: `data/backups/<date>-<time>` |
+| `gui` | Start Adminer if needed, and open it in the browser. |
 
 See [Databases](/DanavBox/services/databases/) for examples.
 
@@ -203,4 +214,11 @@ See [Wildcard DNS](/DanavBox/features/wildcard-dns/).
 danav uninstall
 ```
 
-`install` links `~/.local/bin/danav` to this folder's script, so that `danav` works from any folder. `uninstall` removes the link and nothing else.
+`install` links `~/.local/bin/danav` to this folder's script, so that `danav` works from any folder. `uninstall` removes what `install` created and nothing else.
+
+### Tab completion
+
+Press Tab to complete commands, options, and the names of projects, proxies, services and databases.
+
+- **Bash:** `install` sets it up with a link in `~/.local/share/bash-completion/completions`. It needs Ubuntu's `bash-completion` package, which is normally there, and works in new terminals. It completes `danav`, not `./danav`.
+- **Zsh:** add the line that `install` prints to the end of `~/.zshrc`.
