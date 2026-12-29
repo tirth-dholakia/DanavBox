@@ -2,13 +2,17 @@
 # DanavBox command line. Run ./danav help for usage.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
-ENV_FILE="$ROOT/.env"
-CERTS="$ROOT/data/certs"
-PHP_MAP="$ROOT/config/nginx/php-upstreams.map"
-DNS_CONF="$ROOT/config/dnsmasq/dnsmasq.conf"
-ALIASES="$ROOT/data/compose.aliases.yml"
+DANAV_ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+ENV_FILE="$DANAV_ROOT/.env"
+CERTS="$DANAV_ROOT/data/certs"
+PHP_MAP="$DANAV_ROOT/config/nginx/php-upstreams.map"
+DNS_CONF="$DANAV_ROOT/config/dnsmasq/dnsmasq.conf"
+ALIASES="$DANAV_ROOT/data/compose.aliases.yml"
 PHP_VERSIONS=(8.4 8.3 8.2 7.4)
+
+# How to write the command in hints: "danav" when run through the installed link.
+DANAV=./danav
+if [[ -L $0 ]]; then DANAV=danav; fi
 
 if [[ -t 1 ]]; then
     BOLD=$'\e[1m' DIM=$'\e[2m' RED=$'\e[31m' GREEN=$'\e[32m' RESET=$'\e[0m'
@@ -24,7 +28,7 @@ usage() {
     cat <<HELP
 ${BOLD}DanavBox${RESET} - local web development stack
 
-Usage: ./danav <command> [arguments]
+Usage: ${DANAV} <command> [arguments]
 
   up [profiles...]    Start the core stack, plus any of: mail cache tools
                       dns php83 php82 php74 (versions your projects use start anyway)
@@ -32,7 +36,13 @@ Usage: ./danav <command> [arguments]
   restart             Recreate the running containers and apply .env changes
   status              Show containers and URLs
   new <project>       Create a plain PHP, Laravel or WordPress project
-                      Details: ./danav new --help
+                      Details: ${DANAV} new --help
+
+  rm <project> [--drop-db[=<name>]] [--force]
+                      Delete a project, and its database if you ask
+
+  doctor              Check that everything works, and show how to fix it
+  install             Make danav work from any folder; uninstall undoes it
 
   ssl                 Create the HTTPS certificate and show how to trust it
   logs [service]      Follow logs (nginx php84 php83 php82 php74 mysql mailpit
@@ -44,7 +54,7 @@ Usage: ./danav <command> [arguments]
   dns remove          Stop it and show how to disconnect Windows
 
   db <command>        Manage databases: list create drop import export shell
-                      Details: ./danav db --help
+                      Details: ${DANAV} db --help
 
   php-use <project> <version>
                       Set a project's PHP version: 8.4 8.3 8.2 7.4
@@ -57,7 +67,7 @@ Usage: ./danav <command> [arguments]
   node|npm|npx <args> Run Node.js tools
 
 Inside www/<project>, these run in that same folder with the project's PHP version.
-Put a version first to choose another one: ./danav shell 7.4, ./danav php 8.2 -v
+Put a version first to choose another one: ${DANAV} shell 7.4, ${DANAV} php 8.2 -v
 HELP
 }
 
@@ -76,16 +86,19 @@ setting() {
 }
 
 prepare() {
-    [[ $(id -u) -ne 0 ]] || die "Run danav as your normal user, not with sudo."
     if [[ ! -f $ENV_FILE ]]; then
         sed -e "s/^DANAV_UID=.*/DANAV_UID=$(id -u)/" \
             -e "s/^DANAV_GID=.*/DANAV_GID=$(id -g)/" \
-            "$ROOT/.env.example" > "$ENV_FILE"
+            "$DANAV_ROOT/.env.example" > "$ENV_FILE"
         info "Created .env from .env.example"
     fi
     # Created here so Docker does not create them as root.
-    mkdir -p "$ROOT/data/mysql" "$CERTS"
+    mkdir -p "$DANAV_ROOT/data/mysql" "$CERTS"
+    load_settings
+    [[ -f $PHP_MAP ]] || write_php_map
+}
 
+load_settings() {
     # Accept both "loc" and ".loc", and hand Compose the form nginx expects.
     SUFFIX=$(setting DANAV_TLD_SUFFIX .loc)
     SUFFIX=.${SUFFIX#.}
@@ -94,7 +107,6 @@ prepare() {
     DEFAULT_PHP=$(setting DANAV_DEFAULT_PHP_VERSION 8.4)
     supported_php "$DEFAULT_PHP" \
         || die "DANAV_DEFAULT_PHP_VERSION must be one of: ${PHP_VERSIONS[*]} (now: '$DEFAULT_PHP')."
-    [[ -f $PHP_MAP ]] || write_php_map
 
     DNS_IP=$(setting DANAV_DNS_BIND_IP '')
     DNS_IP=${DNS_IP:-$(detect_dns_ip)}
@@ -105,16 +117,16 @@ prepare() {
 }
 
 compose() {
-    local files=(-f "$ROOT/docker-compose.yml")
+    local files=(-f "$DANAV_ROOT/docker-compose.yml")
     [[ ! -f $ALIASES ]] || files+=(-f "$ALIASES")
-    docker compose --project-directory "$ROOT" "${files[@]}" "$@"
+    docker compose --project-directory "$DANAV_ROOT" "${files[@]}" "$@"
 }
 
 # --- Projects and URLs --------------------------------------------------------
 
 projects() {
     local dir name
-    for dir in "$ROOT"/www/*/htdocs; do
+    for dir in "$DANAV_ROOT"/www/*/htdocs; do
         [[ -d $dir ]] || continue
         name=$(basename "$(dirname "$dir")")
         # Browsers send host names in lower case, so other names cannot match.
@@ -130,7 +142,7 @@ php_service() { printf 'php%s' "${1/./}"; }
 
 # A project's version: from .php-version (8.2 or 8.2.x), otherwise the default.
 project_php() {
-    local file="$ROOT/www/$1/.php-version" version=''
+    local file="$DANAV_ROOT/www/$1/.php-version" version=''
     if [[ -f $file ]]; then
         read -r version < "$file" || true
         version=${version//[[:space:]]/}
@@ -152,7 +164,7 @@ write_php_map() {
         echo "map \$project \$php_upstream {"
         echo "    default $(php_service "$DEFAULT_PHP"):9000;"
         for name in $(projects); do
-            [[ -f $ROOT/www/$name/.php-version ]] || continue
+            [[ -f $DANAV_ROOT/www/$name/.php-version ]] || continue
             key=$name
             # These words mean something else to nginx unless escaped.
             case $name in default | hostnames | include | volatile) key="\\$name" ;; esac
@@ -182,7 +194,7 @@ show_urls() {
             [[ -n $name ]] || continue
             version=$(project_php "$name") note=''
             if ! grep -qx "$(php_service "$version")" <<<"$active"; then
-                note="  ${RED}(not running: ./danav up)${RESET}"
+                note="  ${RED}(not running: ${DANAV} up)${RESET}"
             fi
             printf '  %-14s PHP %s  %s://%s%s%s%s\n' "$name" "$version" \
                 "$scheme" "$name" "$SUFFIX" "$port" "$note"
@@ -213,13 +225,18 @@ detect_dns_ip() {
     printf '%s' "${ip:-127.0.0.1}"
 }
 
+# Lists what is already listening on a port at this address, TCP or UDP.
+port_users() { # <address> <port>
+    ss -H -lntu "sport = :$2" | awk '{ print $5 }' \
+        | grep -xE "(${1//./\\.}|0\\.0\\.0\\.0|\\*|\\[::\\]):$2" | sort -u || true
+}
+
 prepare_dns() {
     local taken
     sed "s/\${DANAV_TLD}/${SUFFIX#.}/g" "$DNS_CONF.template" > "$DNS_CONF"
 
     if grep -qx dns <<<"$(running)"; then return; fi
-    taken=$(ss -H -lntu "sport = :$DNS_PORT" | awk '{ print $5 }' \
-        | grep -xE "(${DNS_IP//./\\.}|0\\.0\\.0\\.0|\\*|\\[::\\]):$DNS_PORT" | sort -u || true)
+    taken=$(port_users "$DNS_IP" "$DNS_PORT")
     [[ -z $taken ]] || die "Port $DNS_PORT is already in use on: ${taken//$'\n'/ }
 
   See which program it is:  sudo ss -lntup 'sport = :$DNS_PORT'
@@ -269,10 +286,16 @@ save_profile() { # <add|remove> <name>
 # Prints a PowerShell line that runs the Windows script as administrator.
 windows_command() {
     local script arg line
-    script=$(wslpath -w "$ROOT/scripts/setup-windows-dns.ps1")
+    script=$(wslpath -w "$DANAV_ROOT/scripts/setup-windows-dns.ps1")
     line="Start-Process powershell -Verb RunAs -ArgumentList '-NoExit','-ExecutionPolicy','Bypass','-File','\"$script\"'"
     for arg in "$@"; do line+=",'$arg'"; done
     printf '\n  %s\n\n' "$line"
+}
+
+# Succeeds if danav_dns answers for a name at the address Windows uses.
+dns_answers() {
+    grep -qx 'Address: 127.0.0.1' <<<"$(compose exec -T dns \
+        nslookup -type=a "-port=$DNS_PORT" "$1" "$DNS_IP" </dev/null 2>&1 || true)"
 }
 
 show_dns() {
@@ -280,7 +303,7 @@ show_dns() {
     if grep -qx dns <<<"$(running)"; then
         printf '  On: *%s resolves to 127.0.0.1 (danav_dns on %s:%s)\n' "$SUFFIX" "$DNS_IP" "$DNS_PORT"
     else
-        printf '  Off: *%s needs hosts entries. To set up wildcard DNS: ./danav dns init\n' "$SUFFIX"
+        printf '  Off: *%s needs hosts entries. To set up wildcard DNS: %s dns init\n' "$SUFFIX" "$DANAV"
     fi
 }
 
@@ -336,7 +359,7 @@ require_mkcert() {
     if [[ -t 0 ]]; then
         read -r -p "Install it now? [y/N] " answer
     fi
-    [[ $answer == [yY]* ]] || die "Install mkcert, then run ./danav ssl again."
+    [[ $answer == [yY]* ]] || die "Install mkcert, then run ${DANAV} ssl again."
     sudo apt update && sudo apt install -y mkcert || die "Installing mkcert failed."
 }
 
@@ -346,13 +369,13 @@ db_usage() {
     cat <<HELP
 ${BOLD}Database commands${RESET}
 
-  ./danav db list
-  ./danav db create <name> [--charset=utf8mb4] [--collation=utf8mb4_unicode_ci]
-  ./danav db drop <name> [--force]              --force skips the question
-  ./danav db import <name> <file.sql|file.sql.gz>
+  ${DANAV} db list
+  ${DANAV} db create <name> [--charset=utf8mb4] [--collation=utf8mb4_unicode_ci]
+  ${DANAV} db drop <name> [--force]              --force skips the question
+  ${DANAV} db import <name> <file.sql|file.sql.gz>
                                                 Creates the database if needed
-  ./danav db export <name> [file] [--gzip]      Default: ./<name>-<date>-<time>.sql
-  ./danav db shell [name]                       Open the MariaDB prompt
+  ${DANAV} db export <name> [file] [--gzip]      Default: ./<name>-<date>-<time>.sql
+  ${DANAV} db shell [name]                       Open the MariaDB prompt
 HELP
 }
 
@@ -406,7 +429,7 @@ db_list() {
     if [[ -n $names ]]; then
         printf '%s\n' "$names"
     else
-        echo "No databases yet. Create one with: ./danav db create <name>" >&2
+        echo "No databases yet. Create one with: ${DANAV} db create <name>" >&2
     fi
 }
 
@@ -416,11 +439,11 @@ db_create() {
         case $arg in
             --charset=*) charset=${arg#*=} ;;
             --collation=*) collation=${arg#*=} ;;
-            -*) die "Unknown option '$arg'. See: ./danav db --help" ;;
+            -*) die "Unknown option '$arg'. See: ${DANAV} db --help" ;;
             *) [[ -z $name ]] || die "Give one database name."; name=$arg ;;
         esac
     done
-    [[ -n $name ]] || die "Usage: ./danav db create <name> [--charset=...] [--collation=...]"
+    [[ -n $name ]] || die "Usage: ${DANAV} db create <name> [--charset=...] [--collation=...]"
     check_own_db "$name"
     # A different character set comes with its own default collation.
     if [[ -z $charset && -z $collation ]]; then collation=utf8mb4_unicode_ci; fi
@@ -451,11 +474,11 @@ db_drop() {
     for arg in "$@"; do
         case $arg in
             --force) force=1 ;;
-            -*) die "Unknown option '$arg'. See: ./danav db --help" ;;
+            -*) die "Unknown option '$arg'. See: ${DANAV} db --help" ;;
             *) [[ -z $name ]] || die "Give one database name."; name=$arg ;;
         esac
     done
-    [[ -n $name ]] || die "Usage: ./danav db drop <name> [--force]"
+    [[ -n $name ]] || die "Usage: ${DANAV} db drop <name> [--force]"
     check_own_db "$name"
     if ! db_exists "$name"; then
         info "Database '$name' does not exist; nothing to drop"
@@ -475,7 +498,7 @@ db_drop() {
 
 db_import() {
     local name=${1-} file=${2-} reader=(cat) started
-    [[ $# -eq 2 ]] || die "Usage: ./danav db import <name> <file.sql|file.sql.gz>"
+    [[ $# -eq 2 ]] || die "Usage: ${DANAV} db import <name> <file.sql|file.sql.gz>"
     check_own_db "$name"
     [[ -f $file && -r $file ]] || die "Cannot read the file '$file'."
     case ${file,,} in
@@ -505,13 +528,13 @@ db_export() {
             *)
                 if [[ -z $name ]]; then name=$arg
                 elif [[ -z $file ]]; then file=$arg
-                else die "Too many arguments. See: ./danav db --help"; fi
+                else die "Too many arguments. See: ${DANAV} db --help"; fi
                 ;;
         esac
     done
-    [[ -n $name ]] || die "Usage: ./danav db export <name> [file] [--gzip]"
+    [[ -n $name ]] || die "Usage: ${DANAV} db export <name> [file] [--gzip]"
     check_db_name "$name"
-    db_exists "$name" || die "Database '$name' does not exist. See: ./danav db list"
+    db_exists "$name" || die "Database '$name' does not exist. See: ${DANAV} db list"
 
     file=${file:-./$name-$(date +%Y%m%d-%H%M%S).sql}
     if [[ ${file,,} == *.gz ]]; then
@@ -535,7 +558,7 @@ db_export() {
 }
 
 db_shell() {
-    [[ $# -le 1 ]] || die "Usage: ./danav db shell [name]"
+    [[ $# -le 1 ]] || die "Usage: ${DANAV} db shell [name]"
     if [[ $# -eq 1 ]]; then check_db_name "$1"; fi
     db_run client "$@"
 }
@@ -545,10 +568,10 @@ cmd_db() {
     shift
     case $action in
         list | create | drop | import | export | shell) ;;
-        *) die "Unknown command 'db $action'. See: ./danav db --help" ;;
+        *) die "Unknown command 'db $action'. See: ${DANAV} db --help" ;;
     esac
-    grep -qx mysql <<<"$(running)" || die "The database is not running. Start it with: ./danav up"
-    if [[ $action == list && $# -gt 0 ]]; then die "Usage: ./danav db list"; fi
+    grep -qx mysql <<<"$(running)" || die "The database is not running. Start it with: ${DANAV} up"
+    if [[ $action == list && $# -gt 0 ]]; then die "Usage: ${DANAV} db list"; fi
     "db_$action" "$@"
 }
 
@@ -558,7 +581,7 @@ new_usage() {
     cat <<HELP
 ${BOLD}Create a project${RESET}
 
-  ./danav new <project> [options]
+  ${DANAV} new <project> [options]
 
   --type=php|laravel|wordpress  What to create (default: php; also: plain, wp)
   --php=<version>               8.4 8.3 8.2 7.4 (default: DANAV_DEFAULT_PHP_VERSION)
@@ -568,9 +591,9 @@ ${BOLD}Create a project${RESET}
   --force                       Replace an existing project. The old folder is moved
                                 to data/replaced, not deleted
 
-  ./danav new shop --type=laravel
-  ./danav new blog --type=wordpress --php=8.3
-  ./danav new tools --db
+  ${DANAV} new shop --type=laravel
+  ${DANAV} new blog --type=wordpress --php=8.3
+  ${DANAV} new tools --db
 HELP
 }
 
@@ -591,7 +614,7 @@ set_env_value() { # <file> <key> <value>
 }
 
 new_php() { # <project> <version> <database or ''>
-    local dir="$ROOT/www/$1/htdocs"
+    local dir="$DANAV_ROOT/www/$1/htdocs"
     mkdir -p "$dir"
     cat > "$dir/index.php" <<'PHP'
 <?php
@@ -646,7 +669,7 @@ PHP
 }
 
 new_laravel() { # <project> <version> <database or ''>
-    local project=$1 version=$2 database=$3 dir="$ROOT/www/$1" active
+    local project=$1 version=$2 database=$3 dir="$DANAV_ROOT/www/$1" active
     in_php "$version" composer create-project --no-interaction --prefer-dist \
         laravel/laravel "/var/www/$project" </dev/null \
         || die "Composer could not create the project. Try again with --force."
@@ -673,12 +696,12 @@ new_laravel() { # <project> <version> <database or ''>
     # Laravel keeps sessions in the database, so its pages need these tables.
     info "Creating Laravel's tables"
     in_php "$version" php "/var/www/$project/artisan" migrate --force </dev/null \
-        || warn "The migrations failed. Fix the problem, then run: ./danav artisan migrate"
+        || warn "The migrations failed. Fix the problem, then run: ${DANAV} artisan migrate"
 }
 
 new_wordpress() { # <project> <version> <database or ''>
     local project=$1 version=$2 database=$3
-    mkdir -p "$ROOT/www/$project/htdocs"
+    mkdir -p "$DANAV_ROOT/www/$project/htdocs"
     info "Downloading WordPress"
     # shellcheck disable=SC2016 # expanded by the container's shell
     in_php "$version" bash -c 'set -o pipefail
@@ -774,12 +797,12 @@ cmd_new() {
                 use_db=no
                 ;;
             --force) force=1 ;;
-            -*) die "Unknown option '$arg'. See: ./danav new --help" ;;
+            -*) die "Unknown option '$arg'. See: ${DANAV} new --help" ;;
             *) [[ -z $project ]] || die "Give one project name."; project=$arg ;;
         esac
     done
 
-    [[ -n $project ]] || die "Usage: ./danav new <project> [options]. See: ./danav new --help"
+    [[ -n $project ]] || die "Usage: ${DANAV} new <project> [options]. See: ${DANAV} new --help"
     [[ $project =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] \
         || die "Invalid project name '$project'. Use lower-case letters, numbers and hyphens (not first or last)."
     case $type in
@@ -794,16 +817,16 @@ cmd_new() {
         check_own_db "$database"
     fi
 
-    dir="$ROOT/www/$project"
+    dir="$DANAV_ROOT/www/$project"
     if [[ (-e $dir || -L $dir) && $force -eq 0 ]]; then
         die "www/$project already exists. Choose another name, or add --force to replace it."
     fi
     active=$(running)
     grep -qx nginx <<<"$active" && grep -qx mysql <<<"$active" \
-        || die "DanavBox is not running. Start it with: ./danav up"
+        || die "DanavBox is not running. Start it with: ${DANAV} up"
 
     # From here on, paths and in_php must not depend on the caller's folder.
-    cd "$ROOT"
+    cd "$DANAV_ROOT"
     start_php "$version"
     if [[ -n $database ]]; then
         if db_exists "$database"; then existed=1; fi
@@ -815,8 +838,8 @@ cmd_new() {
     fi
     if [[ -e $dir || -L $dir ]]; then
         replaced="data/replaced/$project-$(date +%Y%m%d-%H%M%S)"
-        mkdir -p "$ROOT/data/replaced"
-        mv -- "$dir" "$ROOT/$replaced"
+        mkdir -p "$DANAV_ROOT/data/replaced"
+        mv -- "$dir" "$DANAV_ROOT/$replaced"
         info "Moved the old project to $replaced"
     fi
 
@@ -829,7 +852,7 @@ cmd_new() {
     if has_cert; then
         printf '  URL       https://%s%s%s\n' "$project" "$SUFFIX" \
             "$(port_part "$(setting DANAV_HTTPS_PORT 443)" 443)"
-        cert_is_current || warn "The HTTPS certificate does not cover this project yet. Run: ./danav ssl"
+        cert_is_current || warn "The HTTPS certificate does not cover this project yet. Run: ${DANAV} ssl"
     fi
     if ! has_cert; then
         printf '  URL       http://%s%s%s\n' "$project" "$SUFFIX" \
@@ -840,11 +863,389 @@ cmd_new() {
     printf '  Path      ./www/%s\n' "$project"
     printf '  PHP       %s\n' "$version"
     printf '  Database  %s\n' "${database:-skipped}"
-    has_cert || printf '\nFor HTTPS, run: ./danav ssl init\n'
+    has_cert || printf '\nFor HTTPS, run: %s ssl init\n' "$DANAV"
     if [[ $type == wordpress ]]; then
-        printf '\nOpen the URL to finish the WordPress setup. Run ./danav up once so its\nscheduled tasks can reach the site.\n'
+        printf '\nOpen the URL to finish the WordPress setup. Run %s up once so its\nscheduled tasks can reach the site.\n' "$DANAV"
     fi
-    printf '\nNext: cd www/%s && ../../danav shell\n' "$project"
+    if [[ $DANAV == danav ]]; then
+        printf '\nNext: cd %s && danav shell\n' "$dir"
+    else
+        printf '\nNext: cd www/%s && ../../danav shell\n' "$project"
+    fi
+}
+
+# --- Health check -------------------------------------------------------------
+
+# Adds to the counters in cmd_doctor.
+report() { # <PASS|WARN|FAIL> <message> [how to fix it]
+    local color=$GREEN
+    case $1 in
+        PASS) passed=$((passed + 1)) ;;
+        WARN) warned=$((warned + 1)) color=$BOLD ;;
+        FAIL) failed=$((failed + 1)) color=$RED ;;
+    esac
+    printf '  %s[%s]%s %s\n' "$color" "$1" "$RESET" "$2"
+    if [[ -n ${3-} ]]; then printf '         Fix: %s\n' "$3"; fi
+}
+
+section() { printf '\n%s%s%s\n' "$BOLD" "$1" "$RESET"; }
+
+doctor_core() {
+    local version problem
+    section "Environment"
+    if ! command -v docker >/dev/null; then
+        report FAIL "Docker is not installed" "https://docs.docker.com/engine/install/ubuntu/"
+    else
+        report PASS "Docker is installed"
+        version=$(docker compose version --short 2>/dev/null || true)
+        if [[ $version =~ ^v?([2-9]|[1-9][0-9]+)\. ]]; then
+            report PASS "Docker Compose $version"
+        else
+            report FAIL "Docker Compose v2 is missing" "sudo apt install docker-compose-plugin"
+        fi
+        if docker info >/dev/null 2>&1; then
+            report PASS "Docker is running"
+            docker_ok=1
+        elif systemctl is-active --quiet docker 2>/dev/null; then
+            report FAIL "Docker is running, but your user may not use it" \
+                "sudo usermod -aG docker $USER, then run 'wsl --shutdown' in Windows and reopen Ubuntu"
+        else
+            report FAIL "Docker is not running" "sudo systemctl start docker"
+        fi
+    fi
+
+    if [[ $DANAV_ROOT == /mnt/* ]]; then
+        report WARN "DanavBox is on a Windows drive, which is slow: $DANAV_ROOT" \
+            "Move it to your Linux home folder, such as ~/src/danavbox"
+    else
+        report PASS "DanavBox is on the Linux filesystem: $DANAV_ROOT"
+    fi
+
+    if [[ ! -f $ENV_FILE ]]; then
+        report WARN "There is no .env file, so defaults are used" "$DANAV up (creates it)"
+    elif [[ $(setting DANAV_UID 1000):$(setting DANAV_GID 1000) == $(id -u):$(id -g) ]]; then
+        report PASS ".env matches your user ($(id -u):$(id -g))"
+    else
+        report WARN ".env has another user, so PHP's files will not belong to you" \
+            "Set DANAV_UID=$(id -u) and DANAV_GID=$(id -g) in .env, then run: $DANAV restart"
+    fi
+    if problem=$( (load_settings) 2>&1); then
+        load_settings
+        settings_ok=1
+    else
+        report FAIL "${problem#"${RED}Error:${RESET} "}" "Correct it in $ENV_FILE"
+    fi
+}
+
+doctor_containers() {
+    local profile service state optional=()
+    section "Containers"
+    if compose --profile '*' config --quiet >/dev/null 2>&1; then
+        report PASS "The Compose configuration is valid"
+    else
+        report FAIL "The Compose configuration has an error" \
+            "See it with: cd $DANAV_ROOT && docker compose config --quiet"
+    fi
+
+    # Everything that should be running, plus optional services that are.
+    for profile in $(wanted_profiles 2>/dev/null); do
+        case $profile in
+            php84) ;;
+            mail) optional+=(mailpit) ;;
+            cache) optional+=(redis) ;;
+            tools) optional+=(adminer) ;;
+            dns | php83 | php82 | php74) optional+=("$profile") ;;
+            *) report FAIL "COMPOSE_PROFILES has an unknown profile: $profile" \
+                "Remove it from $ENV_FILE" ;;
+        esac
+    done
+    for service in $active; do
+        case $service in nginx | mysql | php84) ;; *) optional+=("$service") ;; esac
+    done
+    if [[ ${#optional[@]} -gt 0 ]]; then
+        mapfile -t optional < <(printf '%s\n' "${optional[@]}" | sort -u)
+    fi
+
+    for service in nginx mysql php84 "${optional[@]}"; do
+        state=$(docker inspect --format \
+            '{{.State.Status}}/{{if .State.Health}}{{.State.Health.Status}}{{end}}' \
+            "danav_$service" 2>/dev/null || true)
+        case $state in
+            running/ | running/healthy) report PASS "danav_$service is running" ;;
+            running/starting)
+                report WARN "danav_$service is still starting" "Wait a few seconds, then run: $DANAV doctor" ;;
+            running/* | restarting/*)
+                report FAIL "danav_$service is not healthy" "$DANAV logs $service" ;;
+            *)
+                case $service in
+                    nginx | mysql | php84) report FAIL "danav_$service is not running" "$DANAV up" ;;
+                    *) report WARN "danav_$service is not running" "$DANAV up" ;;
+                esac
+                ;;
+        esac
+    done
+
+    if grep -qx nginx <<<"$active"; then
+        if compose exec -T nginx nginx -t </dev/null >/dev/null 2>&1; then
+            report PASS "The nginx configuration is valid"
+        else
+            report FAIL "The nginx configuration has an error" \
+                "See it with: docker exec danav_nginx nginx -t"
+        fi
+    fi
+}
+
+doctor_port() { # <address> <port> <service> <level if taken>
+    local users
+    users=$(port_users "$1" "$2")
+    if grep -qx "$3" <<<"$active"; then
+        if [[ -n $users ]]; then
+            report PASS "Port $2 is used by danav_$3"
+        else
+            report FAIL "danav_$3 is running, but port $2 is not open" "$DANAV restart"
+        fi
+    elif [[ -z $users ]]; then
+        report PASS "Port $2 is free"
+    elif [[ $docker_ok -eq 0 ]]; then
+        report WARN "Port $2 is in use, perhaps by DanavBox itself" \
+            "Get Docker working first, then run: $DANAV doctor"
+    else
+        report "$4" "Port $2 is used by another program, so danav_$3 cannot start" \
+            "Find it with: sudo ss -lntup 'sport = :$2'"
+    fi
+}
+
+doctor_ports() {
+    local bind level=WARN
+    section "Ports"
+    bind=$(setting DANAV_BIND_IP 127.0.0.1)
+    doctor_port "$bind" "$(setting DANAV_HTTP_PORT 80)" nginx FAIL
+    doctor_port "$bind" "$(setting DANAV_HTTPS_PORT 443)" nginx FAIL
+    if [[ -n $(port_users 127.0.0.1 3306) ]]; then
+        report PASS "Port 3306 is used by another program; DanavBox does not need it"
+    else
+        report PASS "Port 3306 is free (DanavBox keeps its database inside Docker)"
+    fi
+
+    if grep -qx dns <<<"$(wanted_profiles 2>/dev/null)"; then level=FAIL; fi
+    doctor_port "$DNS_IP" "$DNS_PORT" dns "$level"
+    if [[ $DNS_PORT == 53 && -n $(port_users '127.0.0.53%lo' 53) ]]; then
+        report PASS "systemd-resolved uses 127.0.0.53, which does not get in the way"
+    fi
+}
+
+doctor_https() {
+    local cert="$CERTS/wildcard.pem" expires
+    section "HTTPS"
+    if command -v mkcert >/dev/null; then
+        report PASS "mkcert is installed"
+    else
+        report WARN "mkcert is not installed" "sudo apt install mkcert"
+    fi
+
+    if ! has_cert; then
+        report WARN "There is no certificate, so only http:// works" "$DANAV ssl"
+        return
+    fi
+    expires=$(openssl x509 -in "$cert" -noout -enddate 2>/dev/null | cut -d= -f2 || true)
+    if [[ -z $expires ]]; then
+        report FAIL "The certificate cannot be read" "$DANAV ssl"
+        return
+    fi
+    expires=$(date -d "$expires" +%F)
+    if ! openssl x509 -in "$cert" -noout -checkend 0 >/dev/null 2>&1; then
+        report FAIL "The certificate expired on $expires" "$DANAV ssl"
+    elif ! openssl x509 -in "$cert" -noout -checkend 2592000 >/dev/null 2>&1; then
+        report WARN "The certificate expires soon, on $expires" "$DANAV ssl"
+    else
+        report PASS "The certificate is valid until $expires"
+        if cert_is_current; then
+            report PASS "The certificate covers every project"
+        else
+            report WARN "The certificate does not cover every project" "$DANAV up"
+        fi
+    fi
+}
+
+# Tries the password from .env, which can differ from the one the container was
+# started with. It goes through stdin, so it stays out of process lists.
+env_password_works() {
+    local answer
+    # shellcheck disable=SC2016 # expanded by the container's shell
+    answer=$(setting DANAV_DB_ROOT_PASSWORD danav | compose exec -T mysql sh -c '
+        MYSQL_PWD=$(cat); export MYSQL_PWD
+        exec "$(command -v mariadb || command -v mysql)" --user=root \
+            --batch --skip-column-names --execute="SELECT 1;"' 2>/dev/null || true)
+    [[ $answer == 1 ]]
+}
+
+doctor_access() {
+    local name="doctor-check-$RANDOM$SUFFIX" scheme=http port host address code
+    section "Access"
+    if grep -qx dns <<<"$active"; then
+        if dns_answers "$name"; then
+            report PASS "danav_dns resolves *$SUFFIX to 127.0.0.1"
+        else
+            report FAIL "danav_dns does not resolve *$SUFFIX" "$DANAV logs dns"
+        fi
+        if [[ $(getent ahostsv4 "$name" | awk 'NR == 1 { print $1 }' || true) == 127.0.0.1 ]]; then
+            report PASS "Windows and Ubuntu use it"
+        else
+            report WARN "Windows does not send *$SUFFIX lookups to danav_dns" "$DANAV dns windows"
+        fi
+    fi
+
+    if grep -qx nginx <<<"$active" && [[ -d $DANAV_ROOT/www/demo/htdocs ]]; then
+        host="demo$SUFFIX"
+        port=$(setting DANAV_HTTP_PORT 80)
+        if has_cert; then scheme=https port=$(setting DANAV_HTTPS_PORT 443); fi
+        address=$(setting DANAV_BIND_IP 127.0.0.1)
+        if [[ $address == 0.0.0.0 ]]; then address=127.0.0.1; fi
+        # Goes straight to nginx, so a DNS problem does not show up twice.
+        code=$(curl -sk --max-time 10 --resolve "$host:$port:$address" -o /dev/null \
+            -w '%{http_code}' "$scheme://$host:$port/" || true)
+        if [[ $code == 200 ]]; then
+            report PASS "$scheme://$host responds"
+        else
+            report FAIL "$scheme://$host does not respond properly (status $code)" "$DANAV logs nginx"
+        fi
+    fi
+
+    if grep -qx mysql <<<"$active"; then
+        if env_password_works; then
+            report PASS "The database accepts the password in .env"
+        else
+            report FAIL "The database does not accept the password in .env" \
+                "Put the old DANAV_DB_ROOT_PASSWORD back (editing .env does not change the database's own password), or see: $DANAV logs mysql"
+        fi
+    fi
+}
+
+cmd_doctor() {
+    local passed=0 warned=0 failed=0 docker_ok=0 settings_ok=0 active=''
+    [[ $# -eq 0 ]] || die "Usage: $DANAV doctor"
+    doctor_core
+    if [[ $settings_ok -eq 1 ]]; then
+        if [[ $docker_ok -eq 1 ]]; then
+            active=$(running 2>/dev/null || true)
+            doctor_containers
+        fi
+        doctor_ports
+        doctor_https
+        if [[ -n $active ]]; then doctor_access; fi
+    fi
+    printf '\n%s passed, %s warnings, %s failed\n' "$passed" "$warned" "$failed"
+    [[ $failed -eq 0 ]]
+}
+
+# --- Removing projects --------------------------------------------------------
+
+cmd_rm() {
+    local arg project='' database='' drop_db=0 force=0 answer='' in_map=0 has_dir=0 has_db=0 dir
+    local usage="Usage: $DANAV rm <project> [--drop-db[=<name>]] [--force]"
+    for arg in "$@"; do
+        case $arg in
+            --drop-db) drop_db=1 ;;
+            --drop-db=*)
+                drop_db=1 database=${arg#*=}
+                [[ -n $database ]] || die "Give a name after --drop-db=, or use --drop-db on its own."
+                ;;
+            --force) force=1 ;;
+            -*) die "Unknown option '$arg'. $usage" ;;
+            *) [[ -z $project ]] || die "Give one project name."; project=$arg ;;
+        esac
+    done
+    [[ -n $project ]] || die "$usage"
+    [[ $project =~ ^[a-z0-9-]+$ ]] \
+        || die "Invalid project name '$project'. Use lower-case letters, numbers and hyphens."
+    [[ $project != demo ]] || die "demo is the DanavBox dashboard, so danav will not remove it."
+
+    dir="$DANAV_ROOT/www/$project"
+    if [[ -e $dir || -L $dir ]]; then has_dir=1; fi
+    if awk -v name="$project" '$1 == name || $1 == "\\" name { found = 1 } END { exit !found }' \
+        "$PHP_MAP"; then
+        in_map=1
+    fi
+    if [[ $drop_db -eq 1 ]]; then
+        database=${database:-${project//-/_}}
+        check_own_db "$database"
+        grep -qx mysql <<<"$(running)" \
+            || die "The database is not running, so '$database' cannot be dropped. Start it with: $DANAV up"
+        if db_exists "$database"; then has_db=1; fi
+    fi
+    [[ $((has_dir + in_map + has_db)) -gt 0 ]] || die "There is nothing to remove for '$project'."
+
+    if [[ $force -eq 0 ]]; then
+        [[ -t 0 ]] || die "Cannot ask for confirmation here. Add --force to remove '$project'."
+        echo "This will be deleted and cannot be undone:"
+        if [[ -L $dir ]]; then
+            echo "  Link      $dir (the folder it points to is kept)"
+        elif [[ $has_dir -eq 1 ]]; then
+            echo "  Folder    $dir ($(du -sh -- "$dir" 2>/dev/null | cut -f1))"
+        fi
+        if [[ $in_map -eq 1 ]]; then echo "  Setting   PHP version for $project"; fi
+        if [[ $has_db -eq 1 ]]; then echo "  Database  $database"; fi
+        read -r -p "Remove '$project'? [y/N] " answer
+        if [[ $answer != [yY] && $answer != [yY][eE][sS] ]]; then
+            echo "Kept '$project'."
+            return
+        fi
+    fi
+
+    # The caller may be inside the folder that is about to go.
+    cd "$DANAV_ROOT"
+    if [[ $has_dir -eq 1 ]]; then
+        rm -rf -- "${DANAV_ROOT:?}/www/${project:?}" \
+            || die "Could not delete all of www/$project. Check who owns the files in it."
+        info "Deleted www/$project"
+    fi
+    write_php_map
+    reload_nginx
+    if [[ $in_map -eq 1 ]]; then info "Removed its PHP version from nginx"; fi
+    if [[ $has_db -eq 1 ]]; then
+        db_drop "$database" --force
+    elif [[ $drop_db -eq 1 ]]; then
+        info "There was no database '$database'"
+    elif grep -qx mysql <<<"$(running)" && db_exists "${project//-/_}"; then
+        info "Kept database '${project//-/_}'. To drop it: $DANAV db drop ${project//-/_}"
+    fi
+}
+
+# --- Installing the command ---------------------------------------------------
+
+cmd_install() {
+    local link="$HOME/.local/bin/danav" target="$DANAV_ROOT/danav" old='' rc=.bashrc
+    [[ $# -eq 0 ]] || die "Usage: $DANAV install"
+    [[ -L $link || ! -e $link ]] || die "$link is a real file, not a link, so danav will not replace it."
+    if [[ -L $link ]]; then old=$(readlink "$link"); fi
+
+    mkdir -p "$HOME/.local/bin"
+    ln -sfn "$target" "$link"
+    info "Linked $link to $target"
+    if [[ -n $old && $old != "$target" ]]; then info "It used to point to $old"; fi
+
+    if [[ ":$PATH:" == *":$HOME/.local/bin:"* ]]; then
+        info "You can now run danav from any folder"
+        return
+    fi
+    if [[ ${SHELL-} == */zsh ]]; then rc=.zshrc; fi
+    printf '\nOpen a new terminal and try: danav status\n'
+    printf 'If the command is not found, add this line to ~/%s and open another terminal:\n\n' "$rc"
+    # shellcheck disable=SC2016 # shown to the user as it is
+    printf '  export PATH="$HOME/.local/bin:$PATH"\n'
+}
+
+cmd_uninstall() {
+    local link="$HOME/.local/bin/danav"
+    [[ $# -eq 0 ]] || die "Usage: $DANAV uninstall"
+    if [[ ! -e $link && ! -L $link ]]; then
+        info "danav is not installed in ~/.local/bin; nothing to remove"
+        return
+    fi
+    [[ -L $link && $(readlink -f "$link") == "$DANAV_ROOT/danav" ]] \
+        || die "$link does not belong to this DanavBox, so it was left alone."
+    rm -- "$link"
+    info "Removed $link. DanavBox itself is still in $DANAV_ROOT"
 }
 
 # --- Commands -----------------------------------------------------------------
@@ -852,12 +1253,12 @@ cmd_new() {
 show_ssl() {
     printf '\n%sHTTPS%s\n' "$BOLD" "$RESET"
     if ! has_cert; then
-        echo "  Off: no certificate yet. Run: ./danav ssl"
+        echo "  Off: no certificate yet. Run: ${DANAV} ssl"
     elif cert_is_current; then
         printf '  On: certificate valid until %s\n' \
             "$(date -d "$(openssl x509 -in "$CERTS/wildcard.pem" -noout -enddate | cut -d= -f2)" +%F)"
     else
-        echo "  On, but the certificate is expiring or misses a project. Run: ./danav ssl"
+        echo "  On, but the certificate is expiring or misses a project. Run: ${DANAV} ssl"
     fi
 }
 
@@ -868,14 +1269,22 @@ reload_nginx() {
         || die "nginx rejected its configuration: $output"
 }
 
-cmd_up() {
-    local profile name extra want_dns=0 wanted=("$@") flags=()
-    # Compose ignores COMPOSE_PROFILES once --profile is used, so add it here.
-    IFS=', ' read -r -a extra <<<"$(setting COMPOSE_PROFILES '')"
-    wanted+=("${extra[@]}" "$(php_service "$DEFAULT_PHP")")
+# The profiles that start every time: from .env, and the PHP versions in use.
+wanted_profiles() {
+    local name list
+    # Compose ignores COMPOSE_PROFILES once --profile is used, so read it here.
+    IFS=', ' read -r -a list <<<"$(setting COMPOSE_PROFILES '')"
+    list+=("$(php_service "$DEFAULT_PHP")")
     for name in $(projects); do
-        wanted+=("$(php_service "$(project_php "$name")")")
+        list+=("$(php_service "$(project_php "$name")")")
     done
+    printf '%s\n' "${list[@]}" | sort -u
+}
+
+cmd_up() {
+    local profile extra want_dns=0 wanted=("$@") flags=()
+    mapfile -t extra < <(wanted_profiles)
+    wanted+=("${extra[@]}")
     for profile in "${wanted[@]}"; do
         case $profile in
             php84) ;; # always on
@@ -918,7 +1327,7 @@ cmd_restart() {
 
 cmd_status() {
     if [[ -z $(running) ]]; then
-        echo "DanavBox is not running. Start it with: ./danav up"
+        echo "DanavBox is not running. Start it with: ${DANAV} up"
         return
     fi
     compose --profile '*' ps --format 'table {{.Name}}\t{{.Status}}\t{{.Ports}}'
@@ -929,7 +1338,7 @@ cmd_status() {
 
 cmd_ssl() {
     local ca
-    [[ $# -eq 0 || ($# -eq 1 && $1 == init) ]] || die "Usage: ./danav ssl [init]"
+    [[ $# -eq 0 || ($# -eq 1 && $1 == init) ]] || die "Usage: ${DANAV} ssl [init]"
     require_mkcert
 
     info "Trusting the mkcert authority in Ubuntu (this may ask for your password)"
@@ -951,31 +1360,30 @@ cmd_ssl() {
 
 cmd_dns() {
     local name answer line failed=0
-    [[ $# -eq 1 ]] || die "Usage: ./danav dns init|windows|test|remove"
+    [[ $# -eq 1 ]] || die "Usage: ${DANAV} dns init|windows|test|remove"
     case $1 in
         init)
             prepare_dns
             info "Starting danav_dns"
             compose --profile dns up -d --wait --force-recreate dns
             save_profile add dns
-            info "DNS is running, and will start with ./danav up from now on"
+            info "DNS is running, and will start with ${DANAV} up from now on"
             cmd_dns windows
             ;;
         windows)
             [[ $DNS_PORT == 53 ]] || die "Windows can only use port 53, but DANAV_DNS_PORT is $DNS_PORT."
             echo "Run this once in PowerShell on Windows and approve the administrator prompt:"
             windows_command -Tld "${SUFFIX#.}" -Nameserver "$DNS_IP"
-            echo "It only affects *$SUFFIX names. Then check everything with: ./danav dns test"
+            echo "It only affects *$SUFFIX names. Then check everything with: ${DANAV} dns test"
             ;;
         test)
-            grep -qx dns <<<"$(running)" || die "DNS is not running. Start it with: ./danav dns init"
+            grep -qx dns <<<"$(running)" || die "DNS is not running. Start it with: ${DANAV} dns init"
             name="random-test-$RANDOM$SUFFIX"
             echo "Looking up $name"
-            answer=$(compose exec -T dns nslookup -type=a "-port=$DNS_PORT" "$name" "$DNS_IP" </dev/null 2>&1 || true)
-            if grep -qx 'Address: 127.0.0.1' <<<"$answer"; then
+            if dns_answers "$name"; then
                 echo "  danav_dns   OK, 127.0.0.1"
             else
-                echo "  danav_dns   FAILED. See: ./danav logs dns"
+                echo "  danav_dns   FAILED. See: ${DANAV} logs dns"
                 failed=1
             fi
             answer=$(getent ahostsv4 "$name" | awk 'NR == 1 { print $1 }' || true)
@@ -986,7 +1394,7 @@ cmd_dns() {
                 if [[ $answer == 127.0.0.1 ]]; then
                     echo "  Windows     OK, 127.0.0.1"
                 else
-                    echo "  Windows     not connected, or WSL's address changed. Run: ./danav dns windows"
+                    echo "  Windows     not connected, or WSL's address changed. Run: ${DANAV} dns windows"
                 fi
             fi
             answer=$(getent ahostsv4 github.com | awk 'NR == 1 { print $1 }' || true)
@@ -1004,7 +1412,7 @@ cmd_dns() {
             echo "To remove the rule from Windows too, run this in PowerShell:"
             windows_command -Remove
             ;;
-        *) die "Usage: ./danav dns init|windows|test|remove" ;;
+        *) die "Usage: ${DANAV} dns init|windows|test|remove" ;;
     esac
 }
 
@@ -1021,12 +1429,12 @@ start_php() {
 
 cmd_php-use() {
     local project=${1-} version=${2-}
-    [[ $# -eq 2 ]] || die "Usage: ./danav php-use <project> <version>"
+    [[ $# -eq 2 ]] || die "Usage: ${DANAV} php-use <project> <version>"
     grep -qxF -- "$project" <<<"$(projects)" \
         || die "No project '$project'. It needs a lower-case folder with www/$project/htdocs."
     supported_php "$version" || die "PHP '$version' is not available. Choose from: ${PHP_VERSIONS[*]}"
 
-    printf '%s\n' "$version" > "$ROOT/www/$project/.php-version"
+    printf '%s\n' "$version" > "$DANAV_ROOT/www/$project/.php-version"
     write_php_map
     refresh_cert
     start_php "$version"
@@ -1036,7 +1444,7 @@ cmd_php-use() {
 
 cmd_php-sync() {
     local name version active
-    [[ $# -eq 0 ]] || die "Usage: ./danav php-sync"
+    [[ $# -eq 0 ]] || die "Usage: ${DANAV} php-sync"
     write_php_map
     refresh_cert
     reload_nginx
@@ -1046,7 +1454,7 @@ cmd_php-sync() {
         version=$(project_php "$name" 2>/dev/null)
         printf '  %-14s PHP %s' "$name" "$version"
         if [[ -n $active ]] && ! grep -qx "$(php_service "$version")" <<<"$active"; then
-            printf '  (not running: ./danav up)'
+            printf '  (not running: %s up)' "$DANAV"
         fi
         printf '\n'
     done
@@ -1059,8 +1467,8 @@ in_php() {
     local version=$1 dir=/var/www here project service active flags=()
     shift
     here=$(pwd -P)
-    if [[ $here == "$ROOT"/www/* ]]; then
-        dir=${here#"$ROOT"/www/}
+    if [[ $here == "$DANAV_ROOT"/www/* ]]; then
+        dir=${here#"$DANAV_ROOT"/www/}
         project=${dir%%/*}
         dir="/var/www/$dir"
         version=${version:-$(project_php "$project")}
@@ -1069,9 +1477,9 @@ in_php() {
     service=$(php_service "$version")
 
     active=$(running)
-    [[ -n $active ]] || die "DanavBox is not running. Start it with: ./danav up"
+    [[ -n $active ]] || die "DanavBox is not running. Start it with: ${DANAV} up"
     grep -qx "$service" <<<"$active" \
-        || die "PHP $version is not running. Start it with: ./danav up $service"
+        || die "PHP $version is not running. Start it with: ${DANAV} up $service"
     [[ -t 0 && -t 1 ]] || flags+=(-T)
     compose exec "${flags[@]}" --workdir "$dir" "$service" "$@"
 }
@@ -1087,8 +1495,14 @@ main() {
         db)
             case ${1:-help} in help | -h | --help) db_usage; return ;; esac
             ;;
-        up | down | restart | status | ssl | dns | logs | new | php-use | php-sync | shell | php | composer | artisan | node | npm | npx) ;;
+        up | down | restart | status | ssl | dns | logs | new | rm | doctor | install | uninstall | php-use | php-sync | shell | php | composer | artisan | node | npm | npx) ;;
         *) usage >&2; die "Unknown command '$command'." ;;
+    esac
+
+    [[ $(id -u) -ne 0 ]] || die "Run danav as your normal user, not with sudo."
+    # These have to work without Docker.
+    case $command in
+        doctor | install | uninstall) "cmd_$command" "$@"; return ;;
     esac
 
     command -v docker >/dev/null || die "Docker is not installed."
@@ -1096,7 +1510,7 @@ main() {
     prepare
 
     case $command in
-        up | down | restart | status | ssl | dns | db | logs | new | php-use | php-sync)
+        up | down | restart | status | ssl | dns | db | logs | new | rm | php-use | php-sync)
             "cmd_$command" "$@"
             return
             ;;

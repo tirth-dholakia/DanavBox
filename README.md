@@ -19,6 +19,17 @@ with optional Mailpit, Redis and Adminer. Every folder in `www/` gets its own ad
 Open <http://demo.localhost>. (Use `./danav` rather than `docker compose up`: it creates files nginx needs.) The first start takes a few minutes because it builds
 the PHP image. It also creates `.env` from `.env.example`.
 
+## Run `danav` from any folder
+
+```bash
+./danav install
+```
+
+This links `~/.local/bin/danav` to this folder's script. Open a new terminal, and `danav`
+works everywhere: `danav status`, or `danav composer install` inside a project. If the
+command is not found, `install` shows the line to add to your shell's settings.
+`danav uninstall` removes the link and nothing else.
+
 ## Scaffolding New Projects (`./danav new`)
 
 ```bash
@@ -112,6 +123,27 @@ Good to know:
 - **Undo:** run `mkcert -uninstall` in Ubuntu. In Windows, open `certmgr.msc` and delete the
   mkcert entry under Trusted Root Certification Authorities.
 
+## Removing projects (`./danav rm`)
+
+```bash
+./danav rm shop              # the folder and its PHP setting
+./danav rm shop --drop-db    # its database too (my-app -> my_app)
+```
+
+It lists what will go and asks first. **This cannot be undone**, so export the database and
+push your code before you confirm. `--drop-db=<name>` picks another database, and `--force`
+skips the question.
+
+## Something wrong? (`./danav doctor`)
+
+```bash
+./danav doctor
+```
+
+This checks Docker, your settings, the containers, ports, HTTPS, DNS and the database. Each
+problem comes with a fix. It changes nothing, and exits with an error if a check fails, so
+scripts can use it.
+
 ## PHP versions
 
 PHP 8.4 always runs. 8.3, 8.2 and 7.4 can run next to it, and each project uses its own:
@@ -160,6 +192,9 @@ the file, so export first if you need the old data. Exports never overwrite a fi
 | `./danav dns init`, `windows`, `test`, `remove` | Manage wildcard DNS |
 | `./danav db <command>` | Manage databases (see above) |
 | `./danav new <project>` | Create a plain PHP, Laravel or WordPress project |
+| `./danav rm <project>` | Delete a project, and its database with `--drop-db` |
+| `./danav doctor` | Check that everything works |
+| `./danav install`, `uninstall` | Make `danav` work from any folder, or undo it |
 | `./danav php-use <project> <version>` | Set a project's PHP version |
 | `./danav php-sync` | Apply `.php-version` files you edited |
 | `./danav logs [service]` | Follow logs |
@@ -171,9 +206,6 @@ Inside `www/<project>`, tools run in that project's folder:
 ```bash
 cd www/myapp && ../../danav composer install
 ```
-
-To call `danav` from anywhere: `mkdir -p ~/.local/bin && ln -s "$PWD/danav" ~/.local/bin/danav`,
-then open a new terminal.
 
 ## Connect from your apps
 
