@@ -1,6 +1,6 @@
 ---
 title: Optional services
-description: Add Mailpit, Redis, Adminer, DNS or another PHP version with Compose profiles.
+description: Add Mailpit, Redis, Adminer, Dozzle, S3 storage, search, PostgreSQL or another PHP version with Compose profiles.
 ---
 
 `danav up` starts nginx, PHP 8.4 and MariaDB. Everything else is a Compose profile, which stays off until you ask for it or a project needs it.
@@ -10,6 +10,10 @@ description: Add Mailpit, Redis, Adminer, DNS or another PHP version with Compos
 | `mail` | Mailpit, which catches outgoing email | `danav_mailpit` |
 | `cache` | Redis | `danav_redis` |
 | `tools` | Adminer, a database web page | `danav_adminer` |
+| `logs` | [Dozzle](/DanavBox/features/xdebug-logging/#follow-logs-in-the-browser), live logs in the browser | `danav_dozzle` |
+| `storage` | [RustFS](/DanavBox/services/storage-search-postgresql/#s3-storage-with-rustfs), S3-compatible storage | `danav_rustfs` |
+| `search` | [Meilisearch](/DanavBox/services/storage-search-postgresql/#search-with-meilisearch) | `danav_meilisearch` |
+| `postgres` | [PostgreSQL](/DanavBox/services/storage-search-postgresql/#postgresql) | `danav_postgres` |
 | `dns` | dnsmasq for [wildcard DNS](/DanavBox/features/wildcard-dns/) | `danav_dns` |
 | `php83` | PHP 8.3 | `danav_php83` |
 | `php82` | PHP 8.2 | `danav_php82` |
@@ -84,6 +88,11 @@ These are the ports DanavBox opens on your PC. You can [change them in `.env`](/
 | 443 | nginx, HTTPS | `DANAV_HTTPS_PORT` |
 | 8025 | Mailpit's web page | `DANAV_MAILPIT_PORT` |
 | 8080 | Adminer | `DANAV_ADMINER_PORT` |
+| 8888 | Dozzle | `DANAV_DOZZLE_PORT` |
+| 9000 | RustFS, S3 | `DANAV_S3_PORT` |
+| 9001 | RustFS's web console | `DANAV_S3_CONSOLE_PORT` |
+| 7700 | Meilisearch | `DANAV_MEILI_PORT` |
+| 5432 | PostgreSQL | `DANAV_PG_PORT` |
 | 53 (TCP and UDP) | DNS | `DANAV_DNS_PORT` |
 
 MariaDB, Redis, PHP and Mailpit's SMTP port are not opened on your PC.

@@ -29,7 +29,7 @@ Never share `rootCA-key.pem`, which is in the same folder. Anyone who has it can
 
 ## New projects
 
-Browsers reject a bare `*.loc` wildcard, so the certificate lists each project by name as well. `danav new`, `danav up`, `danav php-use` and `danav php-sync` create a new certificate when a project is missing or when it has less than 30 days left. You don't need to trust it again, because the authority stays the same.
+Browsers reject a bare `*.loc` wildcard, so the certificate lists each project by name as well. `danav new`, `danav up`, `danav php-use`, `danav php-sync` and `danav proxy add` create a new certificate when a project or [proxy](/DanavBox/features/reverse-proxy/) is missing or when it has less than 30 days left. You don't need to trust it again, because the authority stays the same.
 
 `danav status` shows how long the certificate is valid.
 

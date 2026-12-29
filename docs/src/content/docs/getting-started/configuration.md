@@ -21,6 +21,7 @@ A variable set in your shell wins over the same one in `.env`.
 | `DANAV_HTTPS_PORT` | `443` | HTTPS port. |
 | `DANAV_MAILPIT_PORT` | `8025` | Mailpit's web page. |
 | `DANAV_ADMINER_PORT` | `8080` | Adminer's web page. |
+| `DANAV_DOZZLE_PORT` | `8888` | Dozzle's web page. Always on `127.0.0.1`. |
 
 After changing `DANAV_TLD_SUFFIX`, also run `danav ssl` if you use HTTPS, and `danav dns windows` if you use wildcard DNS. `<project>.localhost` keeps working whatever you choose.
 
@@ -64,11 +65,31 @@ Changing `DANAV_UID`, `DANAV_GID` or `DANAV_NODE_VERSION` builds new PHP images 
 - Do not switch between MariaDB and MySQL images with existing data.
 :::
 
+## S3, search and PostgreSQL
+
+These ports are always on `127.0.0.1`.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `DANAV_S3_PORT` | `9000` | S3 port of RustFS. |
+| `DANAV_S3_CONSOLE_PORT` | `9001` | RustFS's web console. |
+| `DANAV_S3_ACCESS_KEY` | `danavadmin` | S3 access key, and the console's account. |
+| `DANAV_S3_SECRET_KEY` | `danavsecret` | S3 secret key, and the console's key. |
+| `DANAV_MEILI_PORT` | `7700` | Meilisearch port. |
+| `DANAV_MEILI_MASTER_KEY` | `danav-meili-master-key` | Meilisearch key, at least 16 characters. |
+| `DANAV_PG_IMAGE` | `postgres:16-alpine` | PostgreSQL image. |
+| `DANAV_PG_PORT` | `5432` | PostgreSQL port. |
+| `DANAV_PG_USER` | `postgres` | PostgreSQL user. |
+| `DANAV_PG_PASSWORD` | `postgres` | Password of that user. |
+| `DANAV_PG_DB` | `danav` | Database created at the first start. |
+
+The PostgreSQL user, password and database are only applied when `data/postgres` is first created. See [S3, search and PostgreSQL](/DanavBox/services/storage-search-postgresql/).
+
 ## Services that always start
 
 | Variable | Default | What it does |
 |---|---|---|
-| `COMPOSE_PROFILES` | empty | [Optional services](/DanavBox/services/optional-profiles/) to start every time, separated by commas: `mail`, `cache`, `tools`, `dns`, `php83`, `php82`, `php74`. |
+| `COMPOSE_PROFILES` | empty | [Optional services](/DanavBox/services/optional-profiles/) to start every time, separated by commas: `mail`, `cache`, `tools`, `logs`, `dns`, `storage`, `search`, `postgres`, `php83`, `php82`, `php74`. |
 
 For example:
 
@@ -91,3 +112,5 @@ PHP versions that your projects use start by themselves, so you don't need to li
 | `date.timezone` | `UTC` |
 
 Run `danav restart` after editing it. nginx has its own upload limit, also 128 MB, set by `client_max_body_size` in `config/nginx/vhost.conf`.
+
+Xdebug has its own file. See [Xdebug settings](/DanavBox/features/xdebug-logging/#xdebug-settings).

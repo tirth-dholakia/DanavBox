@@ -54,7 +54,7 @@ danav up php74
 
 ## What each image includes
 
-- **Extensions:** `bcmath`, `exif`, `gd`, `intl`, `mbstring`, `mysqli`, `opcache`, `pcntl`, `pdo_mysql`, `redis` and `zip`, on top of those in the official PHP image
+- **Extensions:** `bcmath`, `exif`, `gd`, `intl`, `mbstring`, `mysqli`, `opcache`, `pcntl`, `pdo_mysql`, `pdo_pgsql`, `redis` and `zip`, on top of those in the official PHP image. [Xdebug](/DanavBox/features/xdebug-logging/) is included but off.
 - **Tools:** Composer 2, Node.js with npm and npx, Git, `less` and `unzip`
 
 To add something, edit `config/php/Dockerfile`, build each version you use, and restart. Run this from the DanavBox folder:

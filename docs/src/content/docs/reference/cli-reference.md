@@ -9,7 +9,7 @@ danav <command> [arguments]
 
 Use `./danav` from the DanavBox folder if you have not run [`danav install`](#install-and-uninstall). Run `danav` as your normal user, not with `sudo`.
 
-`danav help` lists the commands, as do `danav --help`, `danav -h` and `danav` on its own. `danav new --help` and `danav db --help` show more about those two.
+`danav help` lists the commands, as do `danav --help`, `danav -h` and `danav` on its own. `danav new --help`, `danav db --help` and `danav proxy --help` show more about those three.
 
 ## Stack
 
@@ -21,11 +21,11 @@ danav up [profiles...]
 
 Starts nginx, PHP 8.4 and MariaDB, plus:
 
-- the profiles you name: `mail`, `cache`, `tools`, `dns`, `php83`, `php82`, `php74`
+- the profiles you name: `mail`, `cache`, `tools`, `logs`, `dns`, `storage`, `search`, `postgres`, `php83`, `php82`, `php74`
 - those in `COMPOSE_PROFILES` in `.env`
 - every PHP version your projects use
 
-It also updates the HTTPS certificate if needed, applies `.php-version` files, and shows your projects' addresses. It is safe to run again while the stack is running.
+It also updates the HTTPS certificate if needed, applies `.php-version` files, writes the proxy files again, and shows your projects' addresses. It is safe to run again while the stack is running.
 
 ### `down`
 
@@ -49,7 +49,7 @@ Recreates the running containers and applies `.env` changes. Optional services t
 danav status
 ```
 
-Shows the containers, project addresses, HTTPS and DNS.
+Shows the containers, project and proxy addresses, HTTPS and DNS. For optional services that are running, it shows their addresses, and the logins of RustFS, Meilisearch and PostgreSQL.
 
 ### `logs`
 
@@ -59,7 +59,7 @@ danav logs [service]
 
 Shows the last 100 lines and follows new ones. Press Ctrl+C to stop. Without a service, it shows all of them.
 
-Services: `nginx`, `php84`, `php83`, `php82`, `php74`, `mysql`, `mailpit`, `redis`, `adminer`, `dns`.
+Services: `nginx`, `php84`, `php83`, `php82`, `php74`, `mysql`, `mailpit`, `redis`, `adminer`, `dozzle`, `dns`, `rustfs`, `meilisearch`, `postgres`.
 
 ### `doctor`
 
@@ -67,7 +67,7 @@ Services: `nginx`, `php84`, `php83`, `php82`, `php74`, `mysql`, `mailpit`, `redi
 danav doctor
 ```
 
-Checks Docker, settings, containers, ports, HTTPS, DNS and the database, and shows a fix for each problem. It changes nothing. It exits with an error if a check fails, but not for warnings, so scripts can use it.
+Checks Docker, settings, containers, ports, HTTPS, DNS, the database and your proxies, and shows a fix for each problem. It changes nothing. It exits with an error if a check fails, but not for warnings, so scripts can use it.
 
 ## Projects
 
@@ -119,6 +119,26 @@ danav php-sync
 
 Applies `.php-version` files that you edited yourself, and lists every project's version.
 
+## Proxies
+
+| Command | What it does |
+|---|---|
+| `danav proxy add <app> <port> [--force]` | Send `https://<app>.loc` to a development server on that port in Ubuntu. `--force` replaces an existing proxy. |
+| `danav proxy list` | Show each address and port, and whether the server answers. |
+| `danav proxy remove <app>` | Remove a proxy. `rm` also works. |
+
+See [Node.js, Python and other servers](/DanavBox/features/reverse-proxy/).
+
+## Xdebug
+
+| Command | What it does |
+|---|---|
+| `danav xdebug on [version]` | Switch step debugging on. |
+| `danav xdebug off [version]` | Switch it off. |
+| `danav xdebug status [version]` | Show `ON` or `OFF` for each running PHP version. |
+
+Without a version, they apply to every running PHP version. See [Xdebug and live logs](/DanavBox/features/xdebug-logging/).
+
 ## Tools in the PHP container
 
 | Command | What it runs |
@@ -154,6 +174,8 @@ danav db <command>
 | `shell [name]` | Open the MariaDB prompt. |
 
 See [Databases](/DanavBox/services/databases/) for examples.
+
+`danav pg shell [name]` opens the PostgreSQL prompt, if [PostgreSQL](/DanavBox/services/storage-search-postgresql/#postgresql) is running.
 
 ## HTTPS
 

@@ -53,6 +53,8 @@ Your addresses then include the port, such as `http://demo.localhost:8000`. For 
 
 **"The PHP version for … is not responding"**: run `danav up`, which starts every PHP version your projects use.
 
+**"Nothing answers on port …"**: a [proxied](/DanavBox/features/reverse-proxy/) development server is stopped, or only listens on `localhost`. `danav proxy list` tells you which.
+
 **`.loc` does not open, but `.localhost` does**: `.loc` needs [wildcard DNS](/DanavBox/features/wildcard-dns/). If you have set it up, run `danav dns test`.
 
 ## HTTPS
@@ -70,6 +72,10 @@ Your addresses then include the port, such as `http://demo.localhost:8000`. For 
 **Files belong to another user**: `DANAV_UID` and `DANAV_GID` in `.env` should match `id -u` and `id -g`. Correct them, then run `danav restart`.
 
 **A `.php-version` change has no effect**: run `danav php-sync`.
+
+**VS Code does not stop at a breakpoint**: see [Xdebug](/DanavBox/features/xdebug-logging/#if-vs-code-does-not-stop).
+
+**PHP is slow**: check that `danav xdebug status` says `OFF`.
 
 ## Database
 

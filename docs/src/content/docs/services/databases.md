@@ -3,7 +3,7 @@ title: Databases
 description: Connect to MariaDB, and create, import, export and drop databases with danav db.
 ---
 
-DanavBox runs MariaDB 11 in the `danav_mysql` container. It starts with every `danav up`, and its files are in `data/mysql`.
+DanavBox runs MariaDB 11 in the `danav_mysql` container. It starts with every `danav up`, and its files are in `data/mysql`. [PostgreSQL](/DanavBox/services/storage-search-postgresql/#postgresql) can run next to it.
 
 ## Connect from your app
 

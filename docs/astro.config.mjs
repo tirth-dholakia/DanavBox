@@ -27,11 +27,21 @@ export default defineConfig({
         },
         {
           label: 'Features',
-          items: ['features/local-https', 'features/multi-php', 'features/wildcard-dns'],
+          items: [
+            'features/local-https',
+            'features/multi-php',
+            'features/wildcard-dns',
+            'features/reverse-proxy',
+            'features/xdebug-logging',
+          ],
         },
         {
           label: 'Services',
-          items: ['services/databases', 'services/optional-profiles'],
+          items: [
+            'services/databases',
+            'services/optional-profiles',
+            'services/storage-search-postgresql',
+          ],
         },
         {
           label: 'Reference',
