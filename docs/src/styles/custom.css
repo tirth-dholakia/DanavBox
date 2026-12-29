@@ -1,0 +1,17 @@
+/* Accent colors from the logo's blue. */
+:root {
+  --sl-color-accent-low: #06283f;
+  --sl-color-accent: #0a6fc2;
+  --sl-color-accent-high: #a9dcff;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #d3ebff;
+  --sl-color-accent: #0a63ad;
+  --sl-color-accent-high: #063a66;
+}
+
+/* The logo has dark parts, so it keeps its white background in dark mode. */
+.hero > img {
+  border-radius: 1.5rem;
+}

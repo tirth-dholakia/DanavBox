@@ -1,0 +1,72 @@
+---
+title: DanavBox
+description: A small, modular local PHP development stack for WSL2 with nginx, PHP and MariaDB.
+template: splash
+hero:
+  tagline: A small, modular PHP development stack for WSL2. Every folder in www/ gets its own address.
+  image:
+    file: ../../../logo.png
+    alt: DanavBox logo
+  actions:
+    - text: Install DanavBox
+      link: /DanavBox/getting-started/installation/
+      icon: right-arrow
+    - text: View on GitHub
+      link: https://github.com/tirth-dholakia/DanavBox
+      icon: external
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+## Install
+
+With Docker already running in WSL2 Ubuntu:
+
+```bash
+git clone https://github.com/tirth-dholakia/DanavBox.git
+cd DanavBox
+./danav up
+```
+
+Then open [http://demo.localhost](http://demo.localhost). The first start takes a few minutes, because it builds the PHP image.
+
+## What you get
+
+<CardGrid>
+  <Card title="New projects in one command" icon="rocket">
+    `danav new` creates a plain PHP, Laravel or WordPress project, with its database and settings
+    ready.
+  </Card>
+  <Card title="A PHP version per project" icon="seti:php">
+    PHP 8.4, 8.3, 8.2 and 7.4 run side by side. Each project chooses its own in a `.php-version`
+    file.
+  </Card>
+  <Card title="Local HTTPS" icon="approve-check">
+    One mkcert certificate covers all your projects, trusted by both Ubuntu and Windows.
+  </Card>
+  <Card title="Wildcard DNS" icon="random">
+    Every `<project>.loc` address works in Windows without editing the hosts file.
+  </Card>
+  <Card title="Database helpers" icon="seti:db">
+    Create, import, export and drop MariaDB databases from the command line.
+  </Card>
+  <Card title="Optional tools" icon="puzzle">
+    Add Mailpit, Redis or Adminer when you need them, and leave them off when you don't.
+  </Card>
+</CardGrid>
+
+## Where to go next
+
+<CardGrid>
+  <LinkCard
+    title="Quick start"
+    description="Start the stack and create your first project."
+    href="/DanavBox/getting-started/quick-start/"
+  />
+  <LinkCard
+    title="Command reference"
+    description="Every danav command and option."
+    href="/DanavBox/reference/cli-reference/"
+  />
+</CardGrid>
