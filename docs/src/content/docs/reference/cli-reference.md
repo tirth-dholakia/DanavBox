@@ -67,7 +67,7 @@ Services: `nginx`, `php84`, `php83`, `php82`, `php74`, `mysql`, `mailpit`, `redi
 danav doctor
 ```
 
-Checks Docker, settings, containers, ports, HTTPS, DNS, the database and your proxies, and shows a fix for each problem. It changes nothing. It exits with an error if a check fails, but not for warnings, so scripts can use it.
+Checks Docker, settings, containers, ports, HTTPS, DNS, the database, the Node.js tools and your proxies, and shows a fix for each problem. It changes nothing. It exits with an error if a check fails, but not for warnings, so scripts can use it.
 
 ### `update`
 
@@ -141,8 +141,8 @@ Applies `.php-version` files that you edited yourself, and lists every project's
 
 | Command | What it does |
 |---|---|
-| `danav proxy add <app> <port> [--force]` | Send `https://<app>.loc` to a development server on that port in Ubuntu. `--force` replaces an existing proxy. |
-| `danav proxy list` | Show each address and port, and whether the server answers. |
+| `danav proxy add <app> <port> [--force]` | Send `https://<app>.loc` to a development server on that port, in Ubuntu or started with `danav dev`. `--force` replaces an existing proxy. |
+| `danav proxy list` | Show each address and port, whether the server answers, and where it runs. |
 | `danav proxy remove <app>` | Remove a proxy. `rm` also works. |
 
 See [Node.js, Python and other servers](/DanavBox/features/reverse-proxy/).
@@ -177,6 +177,7 @@ Without a version, they apply to every running PHP version. See [Xdebug and live
 | `danav node [version] <args>` | Node.js |
 | `danav npm [version] <args>` | npm |
 | `danav npx [version] <args>` | npx |
+| `danav pnpm [version] <args>` | pnpm |
 
 Inside `www/<project>`, they run in that folder with the project's PHP version. `[version]` is a PHP version, also for the Node.js tools, and picks another running PHP container:
 
@@ -184,6 +185,18 @@ Inside `www/<project>`, they run in that folder with the project's PHP version. 
 danav shell 7.4
 danav php 8.2 -v
 ```
+
+## Node.js projects
+
+Run these inside `www/<project>`. See [Node.js, pnpm and Vite](/DanavBox/features/frontend-tooling/).
+
+| Command | What it does |
+|---|---|
+| `danav node-use <version>` | Download a Node.js version and write it to the project's `.node-version`: `22`, `22.11.0`, `lts` or a name such as `lts/jod`. |
+| `danav dev [options]` | Run the `dev` script, with pnpm if there is a `pnpm-lock.yaml` and npm otherwise. Vite and Astro get the right address, port and host name for the project's proxy. |
+| `danav build [options]` | Run the `build` script in the same way. |
+
+`dev`, `build`, `node`, `npm`, `npx` and `pnpm` use the version in `.node-version` or `.nvmrc`, and download it if needed.
 
 ## Databases
 

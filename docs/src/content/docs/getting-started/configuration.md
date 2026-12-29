@@ -49,7 +49,7 @@ See [Local HTTPS](/DanavBox/features/local-https/).
 | `DANAV_UID` | `1000` | User ID that PHP, Composer and Node.js run as. Filled in with yours when `.env` is created. |
 | `DANAV_GID` | `1000` | Group ID, filled in the same way. |
 | `DANAV_DEFAULT_PHP_VERSION` | `8.4` | Version for projects without a `.php-version` file: `8.4`, `8.3`, `8.2` or `7.4`. |
-| `DANAV_NODE_VERSION` | `lts` | Node.js version inside the PHP containers. |
+| `DANAV_NODE_VERSION` | `lts` | Default Node.js version in the PHP containers: `lts`, or a number such as `22`. [Projects can choose their own](/DanavBox/features/frontend-tooling/). |
 
 Changing `DANAV_UID`, `DANAV_GID` or `DANAV_NODE_VERSION` builds new PHP images at the next start.
 

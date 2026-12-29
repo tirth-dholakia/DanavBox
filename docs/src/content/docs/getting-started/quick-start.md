@@ -79,6 +79,15 @@ danav npm install
 danav shell
 ```
 
+For a project with Vite or Astro, run its development server or build it like this:
+
+```bash
+danav dev
+danav build
+```
+
+[Node.js, pnpm and Vite](/DanavBox/features/frontend-tooling/) shows how to open the server at `https://<app>.loc`, and how to choose a Node.js version.
+
 ## Remove a project
 
 ```bash

@@ -30,6 +30,7 @@ export default defineConfig({
           items: [
             'features/local-https',
             'features/multi-php',
+            'features/frontend-tooling',
             'features/wildcard-dns',
             'features/reverse-proxy',
             'features/sharing',

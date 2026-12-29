@@ -37,7 +37,7 @@ Projects without the file use `DANAV_DEFAULT_PHP_VERSION` from `.env`, which is 
 
 ## Command line tools
 
-Inside `www/<project>`, `danav php`, `composer`, `artisan`, `node`, `npm`, `npx` and `shell` use that project's version. Anywhere else, they use the default version.
+Inside `www/<project>`, `danav php`, `composer`, `artisan`, `node`, `npm`, `npx`, `pnpm` and `shell` use that project's version. Anywhere else, they use the default version.
 
 Put a version first to choose another one:
 
@@ -55,7 +55,7 @@ danav up php74
 ## What each image includes
 
 - **Extensions:** `bcmath`, `exif`, `gd`, `intl`, `mbstring`, `mysqli`, `opcache`, `pcntl`, `pdo_mysql`, `pdo_pgsql`, `redis` and `zip`, on top of those in the official PHP image. [Xdebug](/DanavBox/features/xdebug-logging/) is included but off.
-- **Tools:** Composer 2, Node.js with npm and npx, Git, `less` and `unzip`
+- **Tools:** Composer 2, [Node.js with npm, pnpm and fnm](/DanavBox/features/frontend-tooling/), Git, `less` and `unzip`
 
 To add something, edit `config/php/Dockerfile`, build each version you use, and restart. Run this from the DanavBox folder:
 

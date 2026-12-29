@@ -239,9 +239,48 @@ Dozzle reads logs through the Docker socket, which gives full control of Docker,
 login. DanavBox therefore only opens it on this PC and leaves its start/stop and shell features
 off. In a terminal, use `./danav logs [service]`.
 
+## Frontend Tooling (`fnm`, `pnpm`, Vite)
+
+The PHP containers include Node.js, npm, pnpm and fnm. Inside `www/<project>`:
+
+```bash
+danav pnpm install     # or: danav npm install
+danav dev              # development server; Ctrl+C stops it
+danav build
+danav node-use 22      # this project's Node.js version, saved in .node-version
+```
+
+- **Version per project:** `.node-version` or `.nvmrc` chooses the Node.js version, which is
+  downloaded once to `data/fnm`. Other projects use `DANAV_NODE_VERSION` from `.env` (`lts`).
+- **npm or pnpm:** `dev` and `build` use pnpm if there is a `pnpm-lock.yaml`, and npm if not.
+- **Disk space:** pnpm keeps packages once, in `www/.pnpm-store`, and links them into projects.
+
+To open the development server at `https://myapp.loc` with live reload, add a proxy once:
+
+```bash
+danav proxy add myapp 5173     # Vite
+danav proxy add myapp 4321     # Astro
+```
+
+`danav dev` then sets the address, port and allowed host name for you. Nothing is opened on your
+network.
+
+**Laravel.** PHP already uses `myapp.loc`, so give Vite a second name with
+`danav proxy add myapp-vite 5173`, and add the `hmr` line to `server` in `vite.config.js`:
+
+```js
+server: {
+    hmr: { protocol: 'wss', host: 'myapp-vite.loc', clientPort: 443 },
+},
+```
+
+Run `danav dev` and open `https://myapp.loc`. More is in
+`docs/src/content/docs/features/frontend-tooling.md`.
+
 ## Node.js, Python and other servers (`./danav proxy`)
 
-Give a development server that runs in Ubuntu its own HTTPS address, with live reload:
+Give a development server its own HTTPS address, with live reload. It can run in Ubuntu, or in the
+PHP container with `danav dev`:
 
 ```bash
 ./danav proxy add shop 5173      # https://shop.loc -> port 5173
@@ -249,10 +288,11 @@ Give a development server that runs in Ubuntu its own HTTPS address, with live r
 ./danav proxy remove shop
 ```
 
-`http://shop.localhost` works as well. A proxy cannot use the name of a project in `www/`.
+`http://shop.localhost` works as well. A proxy cannot use the name of a project that has an
+`htdocs` folder.
 To change the port, add it again with `--force`.
 
-**The server has to listen on `0.0.0.0`.** Most only listen on `localhost`, which nginx cannot
+**In Ubuntu, the server has to listen on `0.0.0.0`.** Most only listen on `localhost`, which nginx cannot
 reach from its container. Vite, Astro and Next.js also refuse unknown host names, so allow
 yours:
 
@@ -401,7 +441,9 @@ gunzip -c data/backups/20260131-120000/postgres-myapp-20260131-120000.sql.gz \
 | `./danav xdebug on`, `off`, `status` | Switch step debugging for VS Code |
 | `./danav logs [service]` | Follow logs |
 | `./danav shell` | Open bash in the PHP container |
-| `./danav php`, `composer`, `artisan`, `node`, `npm`, `npx` | Run a tool in the PHP container |
+| `./danav php`, `composer`, `artisan`, `node`, `npm`, `npx`, `pnpm` | Run a tool in the PHP container |
+| `./danav node-use 22` | Set the project's Node.js version |
+| `./danav dev`, `./danav build` | Run the project's development server, or build it |
 
 Inside `www/<project>`, tools run in that project's folder:
 

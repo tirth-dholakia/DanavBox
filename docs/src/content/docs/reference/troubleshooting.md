@@ -1,6 +1,6 @@
 ---
 title: Troubleshooting
-description: Find and fix problems with Docker, ports, addresses, HTTPS, DNS, PHP and WSL2.
+description: Find and fix problems with Docker, ports, addresses, HTTPS, DNS, PHP, Node.js and WSL2.
 ---
 
 ## Start with `doctor`
@@ -78,6 +78,18 @@ Your addresses then include the port, such as `http://demo.localhost:8000`. For 
 **VS Code does not stop at a breakpoint**: see [Xdebug](/DanavBox/features/xdebug-logging/#if-vs-code-does-not-stop).
 
 **PHP is slow**: check that `danav xdebug status` says `OFF`.
+
+## Node.js and Vite
+
+**The wrong Node.js version**: run `danav node -v` in the project. `danav` uses the nearest `.node-version` or `.nvmrc`, and `DANAV_NODE_VERSION` if there is none. Set it with `danav node-use 22`.
+
+**"Could not install Node.js …"**: check the version in the file that the message names. fnm does not understand `node` or `latest`; use a number or `lts/*`.
+
+**The development server does not open**: run `danav proxy list` to see if it answers, and where. The port in the list has to match the one that `danav dev` shows. To change it, run `danav proxy add <app> <port> --force`.
+
+**"Blocked request. This host … is not allowed"**: Vite does not know the name. `danav dev` allows the name of the project's own proxy: `<project>` or `<project>-vite`. For another name, or a server that you start in Ubuntu, add it to [`server.allowedHosts`](/DanavBox/features/reverse-proxy/#vite).
+
+**Live reload does not connect in Laravel**: check the `hmr` line in `vite.config.js`. Its `host` has to be the proxy's name, such as `myapp-vite.loc`. See [Laravel with Vite](/DanavBox/features/frontend-tooling/#laravel-with-vite).
 
 ## Database
 
