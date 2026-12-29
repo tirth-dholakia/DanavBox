@@ -1,11 +1,17 @@
 name: danavbox
 
 # Shared by every PHP version. The image tags below contain every build setting,
-# so changing one in .env triggers a build.
+# so changing one in .env triggers a build. After changing the Dockerfile, raise
+# "r3" in all four tags, so that everyone gets new images with their next `up`.
 x-php-args: &php-args
   DANAV_NODE_VERSION: ${DANAV_NODE_VERSION:-lts}
   DANAV_UID: ${DANAV_UID:-1000}
   DANAV_GID: ${DANAV_GID:-1000}
+
+# Each version adds its own Xdebug file to these. The zz- names make PHP read them
+# last, because Xdebug has to load after OPcache.
+x-php-ini: &php-ini ./config/php/custom.ini:/usr/local/etc/php/conf.d/zz-danav.ini:ro
+x-www: &www ./www:/var/www
 
 x-php: &php
   restart: unless-stopped
@@ -16,9 +22,15 @@ x-php: &php
     DANAV_DB_HOST: mysql
     DANAV_DB_USER: root
     DANAV_DB_PASSWORD: ${DANAV_DB_ROOT_PASSWORD:-danav}
-  volumes:
-    - ./config/php/custom.ini:/usr/local/etc/php/conf.d/zz-danav.ini:ro
-    - ./www:/var/www
+    # For the links on the dashboard.
+    DANAV_MAILPIT_PORT: ${DANAV_MAILPIT_PORT:-8025}
+    DANAV_ADMINER_PORT: ${DANAV_ADMINER_PORT:-8080}
+    DANAV_DOZZLE_PORT: ${DANAV_DOZZLE_PORT:-8888}
+    DANAV_S3_CONSOLE_PORT: ${DANAV_S3_CONSOLE_PORT:-9001}
+    DANAV_MEILI_PORT: ${DANAV_MEILI_PORT:-7700}
+  # Xdebug connects to VS Code in Ubuntu through this name.
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
   networks:
     - danav_net
   healthcheck:
@@ -48,8 +60,12 @@ services:
       - ./config/nginx/ssl-check.sh:/docker-entrypoint.d/25-danav-ssl-check.sh:ro
       # The whole folder, so nginx sees php-upstreams.map when danav replaces it.
       - ./config/nginx:/etc/nginx/danav:ro
+      - ./config/nginx/proxies:/etc/nginx/proxies:ro
       - ./data/certs:/etc/nginx/certs:ro
       - ./www:/var/www:ro
+    # Lets nginx reach development servers that run in Ubuntu.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       - php84
     networks:
@@ -70,8 +86,12 @@ services:
       args:
         <<: *php-args
         DANAV_PHP_VERSION: "8.4"
-    image: danavbox/php:8.4-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
+    image: danavbox/php:8.4-r3-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
     container_name: danav_php84
+    volumes:
+      - *php-ini
+      - *www
+      - ./data/xdebug/php84.ini:/usr/local/etc/php/conf.d/zz-xdebug.ini:ro
 
   php83:
     <<: *php
@@ -80,8 +100,12 @@ services:
       args:
         <<: *php-args
         DANAV_PHP_VERSION: "8.3"
-    image: danavbox/php:8.3-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
+    image: danavbox/php:8.3-r3-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
     container_name: danav_php83
+    volumes:
+      - *php-ini
+      - *www
+      - ./data/xdebug/php83.ini:/usr/local/etc/php/conf.d/zz-xdebug.ini:ro
     profiles: [php83]
 
   php82:
@@ -91,8 +115,12 @@ services:
       args:
         <<: *php-args
         DANAV_PHP_VERSION: "8.2"
-    image: danavbox/php:8.2-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
+    image: danavbox/php:8.2-r3-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
     container_name: danav_php82
+    volumes:
+      - *php-ini
+      - *www
+      - ./data/xdebug/php82.ini:/usr/local/etc/php/conf.d/zz-xdebug.ini:ro
     profiles: [php82]
 
   php74:
@@ -102,8 +130,12 @@ services:
       args:
         <<: *php-args
         DANAV_PHP_VERSION: "7.4"
-    image: danavbox/php:7.4-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
+    image: danavbox/php:7.4-r3-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
     container_name: danav_php74
+    volumes:
+      - *php-ini
+      - *www
+      - ./data/xdebug/php74.ini:/usr/local/etc/php/conf.d/zz-xdebug.ini:ro
     profiles: [php74]
 
   mysql:
@@ -188,6 +220,113 @@ services:
       ADMINER_DEFAULT_SERVER: mysql
     networks:
       - danav_net
+
+  # The Docker socket gives full control of Docker, even mounted read-only. Dozzle
+  # only shows logs, but keep it on 127.0.0.1 and leave its actions and shell off.
+  dozzle:
+    image: amir20/dozzle:latest
+    container_name: danav_dozzle
+    profiles: [logs]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${DANAV_DOZZLE_PORT:-8888}:8080"
+    environment:
+      DOZZLE_NO_ANALYTICS: "true"
+      DOZZLE_ENABLE_ACTIONS: "false"
+      DOZZLE_ENABLE_SHELL: "false"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - danav_net
+    healthcheck:
+      test: ["CMD", "/dozzle", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+      start_interval: 1s
+
+  # S3-compatible storage. Runs as your user, so data/rustfs belongs to you.
+  rustfs:
+    image: rustfs/rustfs:1.1.0
+    container_name: danav_rustfs
+    profiles: [storage]
+    restart: unless-stopped
+    user: "${DANAV_UID:-1000}:${DANAV_GID:-1000}"
+    ports:
+      - "127.0.0.1:${DANAV_S3_PORT:-9000}:9000"
+      - "127.0.0.1:${DANAV_S3_CONSOLE_PORT:-9001}:9001"
+    environment:
+      RUSTFS_ACCESS_KEY: ${DANAV_S3_ACCESS_KEY:-danavadmin}
+      RUSTFS_SECRET_KEY: ${DANAV_S3_SECRET_KEY:-danavsecret}
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_CONSOLE_ENABLE: "true"
+      # The console runs in the browser, so it needs the addresses on this PC.
+      RUSTFS_CONSOLE_S3_ENDPOINT: http://127.0.0.1:${DANAV_S3_PORT:-9000}
+      RUSTFS_CONSOLE_STS_ENDPOINT: http://127.0.0.1:${DANAV_S3_PORT:-9000}
+      RUSTFS_CORS_ALLOWED_ORIGINS: http://127.0.0.1:${DANAV_S3_CONSOLE_PORT:-9001},http://localhost:${DANAV_S3_CONSOLE_PORT:-9001}
+      # Empty sends logs to Docker, for `danav logs` and Dozzle.
+      RUSTFS_OBS_LOG_DIRECTORY: ""
+    volumes:
+      - ./data/rustfs:/data
+    networks:
+      - danav_net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+      start_interval: 1s
+
+  meilisearch:
+    image: getmeili/meilisearch:latest
+    container_name: danav_meilisearch
+    profiles: [search]
+    restart: unless-stopped
+    user: "${DANAV_UID:-1000}:${DANAV_GID:-1000}"
+    ports:
+      - "127.0.0.1:${DANAV_MEILI_PORT:-7700}:7700"
+    environment:
+      MEILI_MASTER_KEY: ${DANAV_MEILI_MASTER_KEY:-danav-meili-master-key}
+      MEILI_NO_ANALYTICS: "true"
+    volumes:
+      - ./data/meilisearch:/meili_data
+    networks:
+      - danav_net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:7700/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+      start_interval: 1s
+
+  postgres:
+    image: ${DANAV_PG_IMAGE:-postgres:16-alpine}
+    container_name: danav_postgres
+    profiles: [postgres]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${DANAV_PG_PORT:-5432}:5432"
+    environment:
+      POSTGRES_USER: ${DANAV_PG_USER:-postgres}
+      POSTGRES_PASSWORD: ${DANAV_PG_PASSWORD:-postgres}
+      POSTGRES_DB: ${DANAV_PG_DB:-danav}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    networks:
+      - danav_net
+    healthcheck:
+      # Over TCP, because the first start runs a temporary server without it.
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+      start_interval: 1s
 
 networks:
   danav_net:

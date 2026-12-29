@@ -43,6 +43,32 @@ function projectPhp(string $project): string
         : (getenv('DANAV_DEFAULT_PHP_VERSION') ?: '8.4');
 }
 
+/**
+ * The optional tools, and whether each one is running.
+ *
+ * @return array<string, array{url: string, start: string, running: bool}>
+ */
+function findTools(): array
+{
+    $tools = [
+        // name => [container, its port, address, profile]
+        'Mailpit (email)' => ['mailpit', 8025, 'http://localhost:' . (getenv('DANAV_MAILPIT_PORT') ?: '8025'), 'mail'],
+        'Adminer (databases)' => ['adminer', 8080, 'http://localhost:' . (getenv('DANAV_ADMINER_PORT') ?: '8080'), 'tools'],
+        'Dozzle (live logs)' => ['dozzle', 8080, 'http://127.0.0.1:' . (getenv('DANAV_DOZZLE_PORT') ?: '8888'), 'logs'],
+        'RustFS (S3 storage)' => ['rustfs', 9001, 'http://127.0.0.1:' . (getenv('DANAV_S3_CONSOLE_PORT') ?: '9001') . '/rustfs/console/', 'storage'],
+        'Meilisearch (search)' => ['meilisearch', 7700, 'http://127.0.0.1:' . (getenv('DANAV_MEILI_PORT') ?: '7700'), 'search'],
+    ];
+    $found = [];
+    foreach ($tools as $name => [$service, $port, $url, $profile]) {
+        $socket = @fsockopen($service, $port, $code, $message, 0.3);
+        if ($socket) {
+            fclose($socket);
+        }
+        $found[$name] = ['url' => $url, 'start' => "./danav up $profile", 'running' => (bool) $socket];
+    }
+    return $found;
+}
+
 // Keep the address style (.loc or .localhost), scheme and port of this visit.
 $hostHeader = strtolower($_SERVER['HTTP_HOST'] ?? 'demo.localhost');
 $host = (string) preg_replace('/:\d+$/', '', $hostHeader);
@@ -53,6 +79,7 @@ $suffix = substr($host, -10) === '.localhost' ? '.localhost' : (getenv('DANAV_TL
 
 $database = checkDatabase();
 $projects = findProjects();
+$tools = findTools();
 $extensions = get_loaded_extensions();
 natcasesort($extensions);
 ?>
@@ -89,15 +116,16 @@ code { font: .9em ui-monospace, monospace; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 dl { margin: 1.75rem 0 0; }
 dl div { display: grid; grid-template-columns: 9rem 1fr; gap: 1rem; padding: .75rem 1rem; }
-dl div + div, .projects li + li { border-top: 1px solid var(--line); }
+dl div + div, .links li + li { border-top: 1px solid var(--line); }
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
 .ok { color: var(--ok); font-weight: 600; }
 .bad { color: var(--bad); font-weight: 600; }
 ul { margin: 0; padding: 0; list-style: none; }
-.projects a { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding: .75rem 1rem; color: var(--link); text-decoration: none; }
-.projects a:hover strong { text-decoration: underline; }
-.projects a:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+.links a, .stopped { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding: .75rem 1rem; text-decoration: none; }
+.links a { color: var(--link); }
+.links a:hover strong { text-decoration: underline; }
+.links a:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
 .badge { margin-left: .4rem; padding: .1rem .5rem; border: 1px solid var(--line); border-radius: 4px; color: var(--text); font-size: .8rem; white-space: nowrap; }
 .extensions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .extensions li { padding: .1rem .55rem; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); font: .85rem/1.6 ui-monospace, monospace; }
@@ -140,13 +168,24 @@ ul { margin: 0; padding: 0; list-style: none; }
     </dl>
 
     <h2>Projects</h2>
-    <ul class="panel projects">
+    <ul class="panel links">
 <?php foreach ($projects as $project): ?>
 <?php $address = $project . $suffix . $port; ?>
         <li><a href="<?= e("$scheme://$address/") ?>"><span><strong><?= e($project) ?></strong> <span class="badge">PHP <?= e(projectPhp($project)) ?></span></span><span class="muted"><?= e($address) ?></span></a></li>
 <?php endforeach ?>
     </ul>
     <p class="muted">To add one, create <code>www/&lt;name&gt;/htdocs</code> and use a lower-case name.</p>
+
+    <h2>Tools</h2>
+    <ul class="panel links">
+<?php foreach ($tools as $name => $tool): ?>
+<?php if ($tool['running']): ?>
+        <li><a href="<?= e($tool['url']) ?>"><strong><?= e($name) ?></strong><span class="muted"><?= e(substr($tool['url'], 7)) ?></span></a></li>
+<?php else: ?>
+        <li class="stopped"><span><?= e($name) ?></span><span class="muted">Off. Start it with <code><?= e($tool['start']) ?></code></span></li>
+<?php endif ?>
+<?php endforeach ?>
+    </ul>
 
     <h2>PHP extensions (<?= count($extensions) ?>)</h2>
     <ul class="extensions">

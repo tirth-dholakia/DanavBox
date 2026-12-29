@@ -1,0 +1,20 @@
+{
+    // Copy to .vscode/launch.json in the folder you open in VS Code.
+    // Open that folder from Ubuntu with `code .`, so VS Code runs inside WSL,
+    // and install the "PHP Debug" extension (xdebug.php-debug) there.
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "DanavBox: listen for Xdebug",
+            "type": "php",
+            "request": "launch",
+            "port": 9003,
+            "pathMappings": {
+                // For the DanavBox folder itself. If you open one project instead,
+                // such as www/myapp, replace this line with:
+                // "/var/www/myapp": "${workspaceFolder}"
+                "/var/www": "${workspaceFolder}/www"
+            }
+        }
+    ]
+}

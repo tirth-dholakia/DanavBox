@@ -8,6 +8,8 @@ CERTS="$DANAV_ROOT/data/certs"
 PHP_MAP="$DANAV_ROOT/config/nginx/php-upstreams.map"
 DNS_CONF="$DANAV_ROOT/config/dnsmasq/dnsmasq.conf"
 ALIASES="$DANAV_ROOT/data/compose.aliases.yml"
+PROXIES="$DANAV_ROOT/config/nginx/proxies"
+XDEBUG="$DANAV_ROOT/data/xdebug"
 PHP_VERSIONS=(8.4 8.3 8.2 7.4)
 
 # How to write the command in hints: "danav" when run through the installed link.
@@ -31,7 +33,9 @@ ${BOLD}DanavBox${RESET} - local web development stack
 Usage: ${DANAV} <command> [arguments]
 
   up [profiles...]    Start the core stack, plus any of: mail cache tools
-                      dns php83 php82 php74 (versions your projects use start anyway)
+                      logs dns storage search postgres php83 php82 php74
+                      (versions your projects use start anyway).
+                      For example: ${DANAV} up logs
   down                Stop and remove the containers (your data is kept)
   restart             Recreate the running containers and apply .env changes
   status              Show containers and URLs
@@ -46,7 +50,7 @@ Usage: ${DANAV} <command> [arguments]
 
   ssl                 Create the HTTPS certificate and show how to trust it
   logs [service]      Follow logs (nginx php84 php83 php82 php74 mysql mailpit
-                      redis adminer dns)
+                      redis adminer dozzle dns rustfs meilisearch postgres)
 
   dns init            Start wildcard DNS, so every project name just works
   dns windows         Show the one-time command that connects Windows to it
@@ -55,10 +59,17 @@ Usage: ${DANAV} <command> [arguments]
 
   db <command>        Manage databases: list create drop import export shell
                       Details: ${DANAV} db --help
+  pg shell [name]     Open the PostgreSQL prompt (after: ${DANAV} up postgres)
 
   php-use <project> <version>
                       Set a project's PHP version: 8.4 8.3 8.2 7.4
   php-sync            Apply .php-version files you edited yourself
+
+  proxy <command>     Give a Node.js, Python or other development server its own
+                      address: add list remove. Details: ${DANAV} proxy --help
+
+  xdebug on|off|status [version]
+                      Switch step debugging for VS Code; PHP is faster with it off
 
   shell               Open bash in the PHP container
   php <args>          Run PHP
@@ -93,7 +104,11 @@ prepare() {
         info "Created .env from .env.example"
     fi
     # Created here so Docker does not create them as root.
-    mkdir -p "$DANAV_ROOT/data/mysql" "$CERTS"
+    mkdir -p "$DANAV_ROOT"/data/{mysql,rustfs,meilisearch,postgres} "$CERTS" "$XDEBUG"
+    local version
+    for version in "${PHP_VERSIONS[@]}"; do
+        [[ -f $XDEBUG/$(php_service "$version").ini ]] || write_xdebug "$version" off
+    done
     load_settings
     [[ -f $PHP_MAP ]] || write_php_map
 }
@@ -201,14 +216,36 @@ show_urls() {
             printf '  %-14s          %s%s://%s.localhost%s (no hosts entry needed)%s\n' '' \
                 "$DIM" "$scheme" "$name" "$port" "$RESET"
         done < <(projects)
+        if [[ -n $(proxies) ]]; then
+            printf '\n%sProxies%s\n' "$BOLD" "$RESET"
+            proxy_list
+        fi
     fi
-    if grep -qxE 'mailpit|adminer' <<<"$active"; then
+    if grep -qxE 'mailpit|adminer|dozzle|rustfs|meilisearch|postgres' <<<"$active"; then
         printf '\n%sTools%s\n' "$BOLD" "$RESET"
         if grep -qx mailpit <<<"$active"; then
             printf '  %-14s http://localhost:%s\n' Mailpit "$(setting DANAV_MAILPIT_PORT 8025)"
         fi
         if grep -qx adminer <<<"$active"; then
             printf '  %-14s http://localhost:%s\n' Adminer "$(setting DANAV_ADMINER_PORT 8080)"
+        fi
+        if grep -qx dozzle <<<"$active"; then
+            printf '  %-14s http://127.0.0.1:%s\n' 'Dozzle (logs)' "$(setting DANAV_DOZZLE_PORT 8888)"
+        fi
+        if grep -qx rustfs <<<"$active"; then
+            printf '  %-14s http://127.0.0.1:%s/rustfs/console/\n' 'RustFS (S3)' "$(setting DANAV_S3_CONSOLE_PORT 9001)"
+            printf '  %-14s API http://127.0.0.1:%s, in containers http://rustfs:9000\n' '' "$(setting DANAV_S3_PORT 9000)"
+            printf '  %-14s access key %s, secret key %s\n' '' \
+                "$(setting DANAV_S3_ACCESS_KEY danavadmin)" "$(setting DANAV_S3_SECRET_KEY danavsecret)"
+        fi
+        if grep -qx meilisearch <<<"$active"; then
+            printf '  %-14s http://127.0.0.1:%s, in containers http://meilisearch:7700\n' Meilisearch "$(setting DANAV_MEILI_PORT 7700)"
+            printf '  %-14s key %s\n' '' "$(setting DANAV_MEILI_MASTER_KEY danav-meili-master-key)"
+        fi
+        if grep -qx postgres <<<"$active"; then
+            printf '  %-14s 127.0.0.1:%s, in containers postgres:5432\n' PostgreSQL "$(setting DANAV_PG_PORT 5432)"
+            printf '  %-14s user %s, password %s, database %s\n' '' "$(setting DANAV_PG_USER postgres)" \
+                "$(setting DANAV_PG_PASSWORD postgres)" "$(setting DANAV_PG_DB danav)"
         fi
     fi
 }
@@ -254,10 +291,10 @@ prepare_dns() {
 # project's name on the Docker network instead.
 write_aliases() {
     local name list names=()
-    for name in $(projects); do names+=("\"$name$SUFFIX\""); done
+    for name in $(projects) $(proxies | cut -d' ' -f1); do names+=("\"$name$SUFFIX\""); done
     list=$(IFS=,; printf '%s' "${names[*]}")
     cat > "$ALIASES" <<YAML
-# Generated by danav. Project names for use between containers.
+# Generated by danav. Project and proxy names for use between containers.
 services:
   nginx:
     networks:
@@ -316,7 +353,7 @@ has_cert() { [[ -s $CERTS/wildcard.pem && -s $CERTS/wildcard-key.pem ]]; }
 cert_names() {
     local name
     printf '%s\n' "*$SUFFIX" "${SUFFIX#.}" '*.localhost' localhost 127.0.0.1
-    for name in $(projects); do
+    for name in $(projects) $(proxies | cut -d' ' -f1); do
         printf '%s\n' "$name$SUFFIX" "$name.localhost"
     done
 }
@@ -575,6 +612,19 @@ cmd_db() {
     "db_$action" "$@"
 }
 
+# The password is not needed: PostgreSQL trusts connections from inside its container.
+cmd_pg() {
+    local flags=(-T)
+    [[ ${1-} == shell && $# -le 2 ]] || die "Usage: ${DANAV} pg shell [name]"
+    if [[ $# -eq 2 ]]; then check_db_name "$2"; fi
+    grep -qx postgres <<<"$(running)" \
+        || die "PostgreSQL is not running. Start it with: ${DANAV} up postgres"
+    if [[ -t 0 && -t 1 ]]; then flags=(); fi
+    # shellcheck disable=SC2016 # expanded by the container's shell
+    compose exec "${flags[@]}" postgres sh -c \
+        'exec psql --username="$POSTGRES_USER" --dbname="${1:-$POSTGRES_DB}"' sh "${2-}"
+}
+
 # --- New projects -------------------------------------------------------------
 
 new_usage() {
@@ -817,6 +867,8 @@ cmd_new() {
         check_own_db "$database"
     fi
 
+    [[ ! -e $PROXIES/$project.conf ]] \
+        || die "'$project' is already a proxy. Choose another name, or run: ${DANAV} proxy remove $project"
     dir="$DANAV_ROOT/www/$project"
     if [[ (-e $dir || -L $dir) && $force -eq 0 ]]; then
         die "www/$project already exists. Choose another name, or add --force to replace it."
@@ -954,7 +1006,10 @@ doctor_containers() {
             mail) optional+=(mailpit) ;;
             cache) optional+=(redis) ;;
             tools) optional+=(adminer) ;;
-            dns | php83 | php82 | php74) optional+=("$profile") ;;
+            logs) optional+=(dozzle) ;;
+            storage) optional+=(rustfs) ;;
+            search) optional+=(meilisearch) ;;
+            dns | postgres | php83 | php82 | php74) optional+=("$profile") ;;
             *) report FAIL "COMPOSE_PROFILES has an unknown profile: $profile" \
                 "Remove it from $ENV_FILE" ;;
         esac
@@ -1121,6 +1176,23 @@ doctor_access() {
     fi
 }
 
+doctor_proxies() {
+    local name port
+    section "Proxies"
+    while read -r name port; do
+        if [[ -e $DANAV_ROOT/www/$name ]]; then
+            report WARN "The proxy $name hides the project www/$name" "$DANAV proxy remove $name"
+        fi
+        if ! grep -qx nginx <<<"$active"; then
+            report WARN "$name cannot be checked, because danav_nginx is not running" "$DANAV up"
+        elif proxy_answers "$port"; then
+            report PASS "$(proxy_url "$name") reaches port $port"
+        else
+            report WARN "$(proxy_url "$name"): $(proxy_problem "$port")" "$(proxy_fix "$port")"
+        fi
+    done < <(proxies)
+}
+
 cmd_doctor() {
     local passed=0 warned=0 failed=0 docker_ok=0 settings_ok=0 active=''
     [[ $# -eq 0 ]] || die "Usage: $DANAV doctor"
@@ -1133,6 +1205,7 @@ cmd_doctor() {
         doctor_ports
         doctor_https
         if [[ -n $active ]]; then doctor_access; fi
+        if [[ -n $(proxies) ]]; then doctor_proxies; fi
     fi
     printf '\n%s passed, %s warnings, %s failed\n' "$passed" "$warned" "$failed"
     [[ $failed -eq 0 ]]
@@ -1289,13 +1362,14 @@ cmd_up() {
         case $profile in
             php84) ;; # always on
             dns) want_dns=1 flags+=(--profile dns) ;;
-            mail | cache | tools | php83 | php82 | php74) flags+=(--profile "$profile") ;;
-            *) die "Unknown profile '$profile'. Choose from: mail cache tools dns php83 php82 php74" ;;
+            mail | cache | tools | logs | storage | search | postgres | php83 | php82 | php74) flags+=(--profile "$profile") ;;
+            *) die "Unknown profile '$profile'. Choose from: mail cache tools logs dns storage search postgres php83 php82 php74" ;;
         esac
     done
     if [[ $want_dns -eq 1 ]]; then prepare_dns; fi
     write_php_map
     write_aliases
+    write_proxies
     refresh_cert
 
     info "Starting DanavBox (the first start downloads and builds images)"
@@ -1315,6 +1389,10 @@ cmd_restart() {
     if grep -qx mailpit <<<"$active"; then profiles+=(mail); fi
     if grep -qx redis <<<"$active"; then profiles+=(cache); fi
     if grep -qx adminer <<<"$active"; then profiles+=(tools); fi
+    if grep -qx dozzle <<<"$active"; then profiles+=(logs); fi
+    if grep -qx rustfs <<<"$active"; then profiles+=(storage); fi
+    if grep -qx meilisearch <<<"$active"; then profiles+=(search); fi
+    if grep -qx postgres <<<"$active"; then profiles+=(postgres); fi
     if grep -qx dns <<<"$active"; then profiles+=(dns); fi
     for version in 8.3 8.2 7.4; do
         if grep -qx "$(php_service "$version")" <<<"$active"; then
@@ -1344,6 +1422,7 @@ cmd_ssl() {
     info "Trusting the mkcert authority in Ubuntu (this may ask for your password)"
     mkcert -install || die "mkcert could not install its authority."
     make_cert
+    write_proxies
 
     if grep -qx nginx <<<"$(running)"; then
         info "Restarting danav_nginx"
@@ -1460,6 +1539,288 @@ cmd_php-sync() {
     done
 }
 
+# --- Proxies ------------------------------------------------------------------
+
+proxy_usage() {
+    cat <<HELP
+${BOLD}Proxies for development servers${RESET}
+
+  ${DANAV} proxy add <app> <port> [--force]  Send https://<app>$(setting DANAV_TLD_SUFFIX .loc) to a port in Ubuntu
+                                         --force replaces an existing proxy
+  ${DANAV} proxy list                        Show each address, and if its server answers
+  ${DANAV} proxy remove <app>                Remove it (also: rm)
+
+  ${DANAV} proxy add blog 4321               Astro
+  ${DANAV} proxy add shop 5173               Vite
+
+The server has to listen on 0.0.0.0, not only on localhost. For most tools, add
+--host 0.0.0.0 to the command that starts it. Details are in README.md.
+HELP
+}
+
+# Prints "<app> <port>" for each file that danav wrote. Your own files are left alone.
+proxies() {
+    local file line
+    for file in "$PROXIES"/*.conf; do
+        [[ -f $file ]] || continue
+        read -r line < "$file" || true
+        if [[ $line =~ ^'# Generated by danav proxy, port '([0-9]+)$ ]]; then
+            printf '%s %s\n' "$(basename "$file" .conf)" "${BASH_REMATCH[1]}"
+        fi
+    done
+}
+
+# Behaves like the project rule in vhost.conf: same names, HTTPS and redirect.
+write_proxy() { # <app> <port>
+    local tls=''
+    if has_cert; then tls=$'\n    listen 443 ssl;'; fi
+    cat > "$PROXIES/$1.tmp" <<NGINX
+# Generated by danav proxy, port $2
+# Do not edit: \`danav up\` writes this file again.
+server {
+    listen 80;$tls
+    http2 on;
+    server_name $1$SUFFIX $1.localhost;
+NGINX
+    if has_cert; then
+        cat >> "$PROXIES/$1.tmp" <<'NGINX'
+
+    if ($to_https) { return 301 https://$host$https_port$request_uri; }
+NGINX
+    fi
+    cat >> "$PROXIES/$1.tmp" <<NGINX
+
+    location / {
+        proxy_pass http://host.docker.internal:$2;
+        proxy_http_version 1.1;
+        proxy_set_header Host              \$http_host;
+        proxy_set_header Upgrade           \$http_upgrade;
+        proxy_set_header Connection        \$connection_upgrade;
+        proxy_set_header X-Real-IP         \$remote_addr;
+        proxy_set_header X-Forwarded-For   \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+
+        # For live reload and streamed responses.
+        proxy_buffering off;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+        error_page 502 504 @server_unavailable;
+    }
+
+    # Only for nginx's own errors. Error pages from the server pass through.
+    location @server_unavailable {
+        default_type text/plain;
+        return 502 "Nothing answers on port $2 for $1. Start its development server, and make it listen on 0.0.0.0. Check with: ./danav proxy list\\n";
+    }
+}
+NGINX
+    mv "$PROXIES/$1.tmp" "$PROXIES/$1.conf"
+}
+
+# After a change to .env or the certificate.
+write_proxies() {
+    local name port
+    while read -r name port; do write_proxy "$name" "$port"; done < <(proxies)
+}
+
+proxy_url() { # <app>
+    if has_cert; then
+        printf 'https://%s%s%s' "$1" "$SUFFIX" "$(port_part "$(setting DANAV_HTTPS_PORT 443)" 443)"
+    else
+        printf 'http://%s%s%s' "$1" "$SUFFIX" "$(port_part "$(setting DANAV_HTTP_PORT 80)" 80)"
+    fi
+}
+
+# Asked from inside nginx, because that is where requests come from.
+proxy_answers() { # <port>
+    compose exec -T nginx nc -z -w 2 host.docker.internal "$1" </dev/null >/dev/null 2>&1
+}
+
+listens_in_ubuntu() { [[ -n $(ss -H -lnt "sport = :$1") ]]; }
+
+proxy_problem() { # <port>
+    if listens_in_ubuntu "$1"; then
+        printf 'the server on port %s only accepts connections from Ubuntu itself' "$1"
+    else
+        printf 'nothing answers on port %s' "$1"
+    fi
+}
+
+proxy_fix() { # <port>
+    if listens_in_ubuntu "$1"; then
+        printf 'Make it listen on 0.0.0.0, for example with --host 0.0.0.0'
+    else
+        printf 'Start the development server, listening on 0.0.0.0'
+    fi
+}
+
+proxy_list() {
+    local name port state
+    while read -r name port; do
+        if proxy_answers "$port"; then
+            state="${GREEN}answers${RESET}"
+        else
+            state="${RED}$(proxy_problem "$port")${RESET}"
+        fi
+        printf '  %-14s %s -> port %s  %s\n' "$name" "$(proxy_url "$name")" "$port" "$state"
+    done < <(proxies)
+}
+
+# Puts the old file back if nginx does not accept the change.
+apply_proxy() { # <app> <old contents or ''>
+    local file="$PROXIES/$1.conf" output
+    if ! output=$(compose exec -T nginx nginx -t </dev/null 2>&1); then
+        if [[ -n $2 ]]; then printf '%s\n' "$2" > "$file"; else rm -f -- "$file"; fi
+        die "nginx rejected the change, so nothing was changed: $output"
+    fi
+    refresh_cert
+    reload_nginx
+}
+
+proxy_add() {
+    local arg app='' port='' force=0 file old=''
+    for arg in "$@"; do
+        case $arg in
+            --force) force=1 ;;
+            -*) die "Unknown option '$arg'. See: ${DANAV} proxy --help" ;;
+            *)
+                if [[ -z $app ]]; then app=$arg
+                elif [[ -z $port ]]; then port=$arg
+                else die "Too many arguments. See: ${DANAV} proxy --help"; fi
+                ;;
+        esac
+    done
+    [[ -n $app && -n $port ]] || die "Usage: ${DANAV} proxy add <app> <port> [--force]"
+    [[ $app =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] \
+        || die "Invalid name '$app'. Use lower-case letters, numbers and hyphens (not first or last)."
+    [[ $port =~ ^[1-9][0-9]{0,4}$ && $port -le 65535 ]] \
+        || die "Invalid port '$port'. Use a number from 1 to 65535."
+    [[ $app != demo ]] || die "demo is the DanavBox dashboard. Choose another name."
+    [[ ! -e $DANAV_ROOT/www/$app && ! -L $DANAV_ROOT/www/$app ]] \
+        || die "www/$app is a project, so its address is taken. Choose another name."
+
+    file="$PROXIES/$app.conf"
+    if [[ -e $file ]]; then
+        grep -q "^$app " <<<"$(proxies)" \
+            || die "danav did not write config/nginx/proxies/$app.conf, so it will not replace it."
+        [[ $force -eq 1 ]] || die "'$app' is already a proxy. Add --force to replace it."
+        old=$(< "$file")
+    fi
+    grep -qx nginx <<<"$(running)" || die "DanavBox is not running. Start it with: ${DANAV} up"
+    compose exec -T nginx test -d /etc/nginx/proxies </dev/null \
+        || die "This nginx container is from before proxies were added. Update it with: ${DANAV} up"
+
+    write_proxy "$app" "$port"
+    apply_proxy "$app" "$old"
+    info "$(proxy_url "$app") now goes to port $port"
+    printf '    http://%s.localhost%s works too, with no DNS setup\n' "$app" \
+        "$(port_part "$(setting DANAV_HTTP_PORT 80)" 80)"
+    if ! proxy_answers "$port"; then
+        warn "$(proxy_problem "$port"). $(proxy_fix "$port")."
+    fi
+}
+
+proxy_remove() {
+    local file old
+    [[ $# -eq 1 ]] || die "Usage: ${DANAV} proxy remove <app>"
+    [[ $1 =~ ^[a-z0-9-]+$ ]] || die "Invalid name '$1'."
+    file="$PROXIES/$1.conf"
+    [[ -e $file ]] || die "There is no proxy '$1'. See: ${DANAV} proxy list"
+    grep -q "^$1 " <<<"$(proxies)" \
+        || die "danav did not write config/nginx/proxies/$1.conf, so it will not delete it."
+    old=$(< "$file")
+    rm -f -- "$file"
+    if grep -qx nginx <<<"$(running)"; then apply_proxy "$1" "$old"; fi
+    info "Removed the proxy '$1'"
+}
+
+cmd_proxy() {
+    local action=$1
+    shift
+    case $action in
+        add) proxy_add "$@" ;;
+        remove | rm) proxy_remove "$@" ;;
+        list)
+            [[ $# -eq 0 ]] || die "Usage: ${DANAV} proxy list"
+            if [[ -z $(proxies) ]]; then
+                echo "No proxies yet. Add one with: ${DANAV} proxy add <app> <port>"
+                return
+            fi
+            grep -qx nginx <<<"$(running)" || die "DanavBox is not running. Start it with: ${DANAV} up"
+            proxy_list
+            ;;
+        *) die "Unknown command 'proxy $action'. See: ${DANAV} proxy --help" ;;
+    esac
+}
+
+# --- Xdebug -------------------------------------------------------------------
+
+# Writes a version's Xdebug settings from the template in config/php. The file is
+# changed in place: Docker mounts this one file, and would not see a replacement.
+write_xdebug() { # <version> <on|off>
+    local text rule='s/^zend_extension=xdebug/; &/'
+    if [[ $2 == on ]]; then rule='s/^;[[:space:]]*(zend_extension=xdebug)/\1/'; fi
+    text=$(sed -E "$rule" "$DANAV_ROOT/config/php/xdebug.ini")
+    printf '%s\n' "$text" > "$XDEBUG/$(php_service "$1").ini"
+}
+
+xdebug_state() { # <version>
+    compose exec -T "$(php_service "$1")" \
+        php -r 'echo extension_loaded("xdebug") ? "ON" : "OFF";' </dev/null 2>/dev/null || true
+}
+
+cmd_xdebug() {
+    local action=${1-} only=${2-} active version service state versions=()
+    [[ $# -le 2 && $action =~ ^(on|off|status)$ ]] || die "Usage: ${DANAV} xdebug on|off|status [version]"
+    [[ -z $only ]] || supported_php "$only" \
+        || die "PHP '$only' is not available. Choose from: ${PHP_VERSIONS[*]}"
+
+    active=$(running)
+    for version in "${PHP_VERSIONS[@]}"; do
+        if [[ -n $only && $version != "$only" ]]; then continue; fi
+        if grep -qx "$(php_service "$version")" <<<"$active"; then
+            versions+=("$version")
+        elif [[ $action == off ]]; then
+            # So a stopped version does not come back with Xdebug on.
+            write_xdebug "$version" off
+        fi
+    done
+    if [[ ${#versions[@]} -eq 0 ]]; then
+        [[ -n $only ]] || die "DanavBox is not running. Start it with: ${DANAV} up"
+        if [[ $action == off ]]; then info "Xdebug is off for PHP $only (not running)"; return; fi
+        die "PHP $only is not running. Start it with: ${DANAV} up $(php_service "$only")"
+    fi
+
+    for version in "${versions[@]}"; do
+        service=$(php_service "$version")
+        if [[ $action == status ]]; then
+            printf '  PHP %s  %s\n' "$version" "$(xdebug_state "$version")"
+            continue
+        fi
+
+        # shellcheck disable=SC2016 # expanded by PHP and the container's shell
+        compose exec -T "$service" sh -c 'test -f /usr/local/etc/php/conf.d/zz-xdebug.ini &&
+            test -f "$(php -r "echo ini_get(\"extension_dir\");")/xdebug.so"' </dev/null \
+            || die "This PHP $version container is from before Xdebug was added. Update it with: ${DANAV} up"
+        write_xdebug "$version" "$action"
+        # Reloads PHP-FPM without restarting the container.
+        compose exec -T "$service" sh -c 'kill -USR2 1' </dev/null \
+            || die "Could not reload PHP $version. See: ${DANAV} logs $service"
+        state=$(xdebug_state "$version")
+        [[ $state == "${action^^}" ]] \
+            || die "Xdebug did not switch $action for PHP $version. See: ${DANAV} logs $service"
+        info "Xdebug is $action for PHP $version"
+    done
+
+    if [[ $action == on ]]; then
+        compose exec -T "$service" php -r 'printf("\nVS Code: port %s, idekey=%s. Example settings: config/vscode/launch.json.example\n",
+            ini_get("xdebug.client_port"), ini_get("xdebug.idekey"));' </dev/null
+        echo "To debug a page, add ?XDEBUG_TRIGGER=1 to its address."
+        echo "PHP is slower while Xdebug is on. When you finish: ${DANAV} xdebug off"
+    fi
+}
+
 cmd_logs() { compose --profile '*' logs --follow --tail 100 "$@"; }
 
 # in_php <version or ''> <command...>
@@ -1495,7 +1856,10 @@ main() {
         db)
             case ${1:-help} in help | -h | --help) db_usage; return ;; esac
             ;;
-        up | down | restart | status | ssl | dns | logs | new | rm | doctor | install | uninstall | php-use | php-sync | shell | php | composer | artisan | node | npm | npx) ;;
+        proxy)
+            case ${1:-help} in help | -h | --help) proxy_usage; return ;; esac
+            ;;
+        up | down | restart | status | ssl | dns | pg | logs | new | rm | doctor | install | uninstall | php-use | php-sync | xdebug | shell | php | composer | artisan | node | npm | npx) ;;
         *) usage >&2; die "Unknown command '$command'." ;;
     esac
 
@@ -1510,7 +1874,7 @@ main() {
     prepare
 
     case $command in
-        up | down | restart | status | ssl | dns | db | logs | new | rm | php-use | php-sync)
+        up | down | restart | status | ssl | dns | db | pg | logs | new | rm | proxy | php-use | php-sync | xdebug)
             "cmd_$command" "$@"
             return
             ;;

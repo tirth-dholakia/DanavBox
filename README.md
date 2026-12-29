@@ -3,7 +3,8 @@
 <img src="docs/logo.png" alt="DanavBox logo" width="280">
 
 A small, modular local web development stack for WSL2: nginx, PHP and MariaDB,
-with optional Mailpit, Redis and Adminer. Every folder in `www/` gets its own address.
+with optional Mailpit, Redis, Adminer, Dozzle, Xdebug, S3 storage, Meilisearch and
+PostgreSQL. Every folder in `www/` gets its own address.
 
 ## Requirements
 
@@ -165,6 +166,141 @@ projects are not interrupted. The first use of a version builds its image, which
 
 PHP 7.4 no longer gets security fixes. Use it only for old projects on your own PC.
 
+## Step debugging with Xdebug (VS Code + WSL2)
+
+Xdebug is built into every PHP version but stays off, because it slows PHP down. Switching it
+takes about a second and restarts nothing:
+
+```bash
+./danav xdebug on          # every running PHP version, or name one: on 8.4
+./danav xdebug status
+./danav xdebug off
+```
+
+Set up VS Code once:
+
+1. Open the folder from Ubuntu with `code .`, so VS Code runs inside WSL. Xdebug cannot reach
+   a VS Code window that opened the folder from Windows.
+2. Install the **PHP Debug** extension (`xdebug.php-debug`) in that window.
+3. Copy the settings. If you open a single project instead of the DanavBox folder, change
+   `pathMappings` as the comment in the file explains:
+
+   ```bash
+   mkdir -p .vscode && cp config/vscode/launch.json.example .vscode/launch.json
+   ```
+
+To debug a page:
+
+1. Run `./danav xdebug on`, then press **F5** in VS Code and set a breakpoint.
+2. Open the page with `?XDEBUG_TRIGGER=1` at the end of its address. An "Xdebug helper"
+   browser extension can do this for you.
+3. For a script, run `./danav shell`, then `XDEBUG_TRIGGER=1 php script.php`.
+
+- **Nothing happens?** Check that VS Code is listening (its status bar changes colour) and that
+  `./danav xdebug status` says ON for the project's PHP version.
+- **Settings** are in `config/php/xdebug.ini`. Run `./danav xdebug on` again after a change.
+- The choice is kept through `./danav restart`, so switch it off when you finish.
+
+## Live logs in the browser (Dozzle)
+
+```bash
+./danav up logs
+```
+
+Open <http://127.0.0.1:8888> to follow and search the logs of every container. To always start
+it, add `logs` to `COMPOSE_PROFILES` in `.env`; `DANAV_DOZZLE_PORT` changes the port.
+
+Dozzle reads logs through the Docker socket, which gives full control of Docker, and it has no
+login. DanavBox therefore only opens it on this PC and leaves its start/stop and shell features
+off. In a terminal, use `./danav logs [service]`.
+
+## Node.js, Python and other servers (`./danav proxy`)
+
+Give a development server that runs in Ubuntu its own HTTPS address, with live reload:
+
+```bash
+./danav proxy add shop 5173      # https://shop.loc -> port 5173
+./danav proxy list               # addresses, and whether each server answers
+./danav proxy remove shop
+```
+
+`http://shop.localhost` works as well. A proxy cannot use the name of a project in `www/`.
+To change the port, add it again with `--force`.
+
+**The server has to listen on `0.0.0.0`.** Most only listen on `localhost`, which nginx cannot
+reach from its container. Vite, Astro and Next.js also refuse unknown host names, so allow
+yours:
+
+| Tool | Start it with | Settings |
+|---|---|---|
+| Vite (5173) | `npm run dev -- --host 0.0.0.0` | `server: { allowedHosts: ['shop.loc'] }` in `vite.config.js` |
+| Astro (4321) | `npm run dev -- --host 0.0.0.0` | `server: { allowedHosts: ['shop.loc'] }` in `astro.config.mjs` (Astro 5.4 or later) |
+| Next.js (3000) | `npm run dev -- -H 0.0.0.0` | `allowedDevOrigins: ['shop.loc']` in `next.config.js` |
+| FastAPI (8000) | `uvicorn main:app --reload --host 0.0.0.0` | none |
+| Django (8000) | `python manage.py runserver 0.0.0.0:8000` | `ALLOWED_HOSTS = ['shop.loc']` and `CSRF_TRUSTED_ORIGINS = ['https://shop.loc']` |
+
+- **Who can reach it:** with `0.0.0.0`, the server also listens on WSL's own network address.
+  In WSL's default network mode that is normally only your PC. In `mirrored` mode, other
+  devices on your network may reach the port too, depending on the Windows firewall.
+- **"Nothing answers on port ..."** means the server is stopped or only listens on `localhost`.
+  `./danav proxy list` says which.
+- Proxies are kept through `./danav restart`. Each one is a file in `config/nginx/proxies`.
+
+## S3 storage, search and PostgreSQL
+
+These use no memory until you start them. Name the ones you want:
+
+```bash
+./danav up storage search postgres
+```
+
+| Profile | Service | From Windows | From your apps |
+|---|---|---|---|
+| `storage` | RustFS, S3-compatible storage | Console <http://127.0.0.1:9001/rustfs/console/>, API `http://127.0.0.1:9000` | `http://rustfs:9000` |
+| `search` | Meilisearch | <http://127.0.0.1:7700> | `http://meilisearch:7700` |
+| `postgres` | PostgreSQL 16 | `127.0.0.1:5432` | `postgres:5432` |
+
+`./danav status` shows the addresses and logins of the ones that are running. The defaults are
+in `.env.example`. Data stays in `data/rustfs`, `data/meilisearch` and `data/postgres`. To
+always start one, add its profile to `COMPOSE_PROFILES` in `.env`.
+
+**Laravel with S3.** Run `composer require league/flysystem-aws-s3-v3 "^3.0"`, create the bucket
+in the console, then set this in the project's `.env`:
+
+```env
+FILESYSTEM_DISK=s3
+AWS_ACCESS_KEY_ID=danavadmin
+AWS_SECRET_ACCESS_KEY=danavsecret
+AWS_DEFAULT_REGION=us-east-1
+AWS_BUCKET=myapp
+AWS_ENDPOINT=http://rustfs:9000
+AWS_URL=http://127.0.0.1:9000/myapp
+AWS_USE_PATH_STYLE_ENDPOINT=true
+```
+
+`AWS_URL` is for links that your browser opens; the bucket must allow public reads for those.
+
+**Laravel Scout with Meilisearch.** Run `composer require laravel/scout meilisearch/meilisearch-php`:
+
+```env
+SCOUT_DRIVER=meilisearch
+MEILISEARCH_HOST=http://meilisearch:7700
+MEILISEARCH_KEY=danav-meili-master-key
+```
+
+**Laravel with PostgreSQL.** Every PHP version includes `pdo_pgsql`:
+
+```env
+DB_CONNECTION=pgsql
+DB_HOST=postgres
+DB_PORT=5432
+DB_DATABASE=danav
+DB_USERNAME=postgres
+DB_PASSWORD=postgres
+```
+
+`./danav pg shell [name]` opens the PostgreSQL prompt. `./danav db` is for MariaDB only.
+
 ## Database Management (`./danav db`)
 
 | Command | What it does |
@@ -184,19 +320,22 @@ the file, so export first if you need the old data. Exports never overwrite a fi
 
 | Command | What it does |
 |---|---|
-| `./danav up [profiles]` | Start the core stack, plus any of `mail` `cache` `tools` `dns` `php83` `php82` `php74` |
+| `./danav up [profiles]` | Start the core stack, plus any of `mail` `cache` `tools` `logs` `dns` `storage` `search` `postgres` `php83` `php82` `php74` |
 | `./danav down` | Stop and remove containers; data is kept |
 | `./danav restart` | Recreate what is running and apply `.env` changes |
 | `./danav status` | Show containers and URLs |
 | `./danav ssl` | Create the HTTPS certificate and show how to trust it |
 | `./danav dns init`, `windows`, `test`, `remove` | Manage wildcard DNS |
 | `./danav db <command>` | Manage databases (see above) |
+| `./danav pg shell [name]` | Open the PostgreSQL prompt |
 | `./danav new <project>` | Create a plain PHP, Laravel or WordPress project |
 | `./danav rm <project>` | Delete a project, and its database with `--drop-db` |
 | `./danav doctor` | Check that everything works |
 | `./danav install`, `uninstall` | Make `danav` work from any folder, or undo it |
 | `./danav php-use <project> <version>` | Set a project's PHP version |
 | `./danav php-sync` | Apply `.php-version` files you edited |
+| `./danav proxy add`, `list`, `remove` | Give a development server its own address |
+| `./danav xdebug on`, `off`, `status` | Switch step debugging for VS Code |
 | `./danav logs [service]` | Follow logs |
 | `./danav shell` | Open bash in the PHP container |
 | `./danav php`, `composer`, `artisan`, `node`, `npm`, `npx` | Run a tool in the PHP container |
@@ -214,8 +353,12 @@ cd www/myapp && ../../danav composer install
 | Database | `mysql` | 3306 | `root` / `DANAV_DB_ROOT_PASSWORD` |
 | Redis (`cache`) | `redis` | 6379 | none |
 | Mailpit SMTP (`mail`) | `mailpit` | 1025 | none |
+| PostgreSQL (`postgres`) | `postgres` | 5432 | `DANAV_PG_USER` / `DANAV_PG_PASSWORD` |
+| S3 (`storage`) | `rustfs` | 9000 | `DANAV_S3_ACCESS_KEY` / `DANAV_S3_SECRET_KEY` |
+| Meilisearch (`search`) | `meilisearch` | 7700 | `DANAV_MEILI_MASTER_KEY` |
 
-Web pages: Mailpit <http://localhost:8025>, Adminer (`tools`) <http://localhost:8080>.
+Web pages: Mailpit <http://localhost:8025>, Adminer (`tools`) <http://localhost:8080>,
+Dozzle (`logs`) <http://127.0.0.1:8888>.
 
 ## Settings
 
