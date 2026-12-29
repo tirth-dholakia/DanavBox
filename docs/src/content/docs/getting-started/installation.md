@@ -58,7 +58,7 @@ Use `./danav up` rather than `docker compose up`. It creates files that nginx ne
 ./danav install
 ```
 
-This links `~/.local/bin/danav` to the script in this folder, and sets up [Tab completion](/DanavBox/reference/cli-reference/#tab-completion). Open a new terminal and try:
+This links `~/.local/bin/danav` to the script in this folder, and sets up [Tab completion](/DanavBox/reference/cli-reference/#tab-completion) for Bash. For Zsh, add the line it prints to the end of `~/.zshrc`. Open a new terminal and try:
 
 ```bash
 danav status
@@ -75,6 +75,14 @@ danav doctor
 ```
 
 This checks Docker, your settings, containers, ports, HTTPS, DNS and the database, and shows a fix for each problem. Warnings about HTTPS are normal until you [set it up](/DanavBox/features/local-https/).
+
+## Keep it up to date
+
+```bash
+danav update
+```
+
+This gets the newest `danav` and images, then runs `danav doctor`. See [`update`](/DanavBox/reference/cli-reference/#update) for its options.
 
 ## Next steps
 

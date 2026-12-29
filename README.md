@@ -1,5 +1,7 @@
 # DanavBox
 
+[![CI](https://github.com/tirth-dholakia/DanavBox/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tirth-dholakia/DanavBox/actions/workflows/ci.yml)
+
 <img src="docs/logo.png" alt="DanavBox logo" width="280">
 
 A small, modular local web development stack for WSL2: nginx, PHP and MariaDB,
@@ -31,8 +33,28 @@ works everywhere: `danav status`, or `danav composer install` inside a project. 
 command is not found, `install` shows the line to add to your shell's settings.
 `danav uninstall` removes what `install` created and nothing else.
 
-`install` also sets up Tab completion for Bash: commands, options, and the names of projects,
-proxies and databases. It works for `danav`, not `./danav`. For Zsh, it prints a line to add.
+### Tab completion
+
+Press Tab to complete commands, options, and the names of projects, proxies and databases. It
+works for `danav`, not `./danav`. `install` sets it up for Bash. For Zsh, or if it does nothing
+in Bash, add the line that `install` prints:
+
+```bash
+source ~/src/DanavBox/scripts/danav-completion.bash   # in ~/.bashrc
+source ~/src/DanavBox/scripts/danav-completion.zsh    # at the end of ~/.zshrc
+```
+
+## Updating (`./danav update`)
+
+```bash
+./danav update              # newest danav and images
+./danav update --rebuild    # rebuild the PHP images on their newest base too
+./danav update --no-pull    # keep the images you have
+```
+
+It runs `git pull --ff-only`, downloads newer images for the services you use, and ends with
+`./danav doctor`. If you have changed DanavBox's own files, it skips the Git step and leaves
+them alone. Running containers are not touched: it tells you when to run `./danav restart`.
 
 ## Scaffolding New Projects (`./danav new`)
 
@@ -371,6 +393,7 @@ gunzip -c data/backups/20260131-120000/postgres-myapp-20260131-120000.sql.gz \
 | `./danav rm <project>` | Delete a project, and its database with `--drop-db` |
 | `./danav doctor` | Check that everything works |
 | `./danav install`, `uninstall` | Make `danav` work from any folder, or undo it |
+| `./danav update [--no-pull] [--rebuild]` | Get the newest `danav` and images, then run `doctor` |
 | `./danav php-use <project> <version>` | Set a project's PHP version |
 | `./danav php-sync` | Apply `.php-version` files you edited |
 | `./danav proxy add`, `list`, `remove` | Give a development server its own address |

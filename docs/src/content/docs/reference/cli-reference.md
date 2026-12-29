@@ -69,6 +69,24 @@ danav doctor
 
 Checks Docker, settings, containers, ports, HTTPS, DNS, the database and your proxies, and shows a fix for each problem. It changes nothing. It exits with an error if a check fails, but not for warnings, so scripts can use it.
 
+### `update`
+
+```bash
+danav update [--no-pull] [--rebuild]
+```
+
+1. Runs `git pull --ff-only` in the DanavBox folder. It skips this, and tells you why, if you have uncommitted changes, your branch and the one on the server both have new commits, or there is no connection. Your work is never changed.
+2. Downloads newer images for nginx, the database and the optional services you use.
+3. Builds the images that are made on your PC, if they are missing.
+4. Runs `danav doctor`. It exits with an error if a check or a build fails.
+
+| Option | What it does |
+|---|---|
+| `--no-pull` | Do not download images. The Git step still runs. |
+| `--rebuild` | Rebuild the images of PHP 8.4 and the other versions you use, on the newest base images. This can take several minutes for each version. With `--no-pull`, it uses the base images you have. |
+
+Running containers keep their old images until you run `danav restart`, and `update` tells you when that is needed. Docker may keep replaced images on disk; `docker image prune` removes them.
+
 ## Projects
 
 ### `new`
@@ -220,5 +238,20 @@ danav uninstall
 
 Press Tab to complete commands, options, and the names of projects, proxies, services and databases.
 
-- **Bash:** `install` sets it up with a link in `~/.local/share/bash-completion/completions`. It needs Ubuntu's `bash-completion` package, which is normally there, and works in new terminals. It completes `danav`, not `./danav`.
-- **Zsh:** add the line that `install` prints to the end of `~/.zshrc`.
+It works for `danav`, not `./danav`.
+
+- **Bash:** `install` sets it up with a link in `~/.local/share/bash-completion/completions`. It needs Ubuntu's `bash-completion` package, which is normally there, and works in new terminals. Without that package, add this to `~/.bashrc`, with your own DanavBox folder:
+
+  ```bash
+  source ~/src/DanavBox/scripts/danav-completion.bash
+  ```
+
+- **Zsh:** add this to the end of `~/.zshrc`:
+
+  ```bash
+  source ~/src/DanavBox/scripts/danav-completion.zsh
+  ```
+
+  The Bash file also loads in Zsh, through `bashcompinit`, but the Zsh one completes file names better.
+
+`install` prints both lines with the right folder.
