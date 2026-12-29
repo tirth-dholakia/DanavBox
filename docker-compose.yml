@@ -2,7 +2,7 @@ name: danavbox
 
 # Shared by every PHP version. The image tags below contain every build setting,
 # so changing one in .env triggers a build. After changing the Dockerfile, raise
-# "r3" in all four tags, so that everyone gets new images with their next `up`.
+# "r4" in all four tags, so that everyone gets new images with their next `up`.
 x-php-args: &php-args
   DANAV_NODE_VERSION: ${DANAV_NODE_VERSION:-lts}
   DANAV_UID: ${DANAV_UID:-1000}
@@ -12,6 +12,8 @@ x-php-args: &php-args
 # last, because Xdebug has to load after OPcache.
 x-php-ini: &php-ini ./config/php/custom.ini:/usr/local/etc/php/conf.d/zz-danav.ini:ro
 x-www: &www ./www:/var/www
+# Node.js versions that projects ask for. The default version is in the image.
+x-fnm: &fnm ./data/fnm:/opt/fnm
 
 x-php: &php
   restart: unless-stopped
@@ -86,11 +88,12 @@ services:
       args:
         <<: *php-args
         DANAV_PHP_VERSION: "8.4"
-    image: danavbox/php:8.4-r3-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
+    image: danavbox/php:8.4-r4-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
     container_name: danav_php84
     volumes:
       - *php-ini
       - *www
+      - *fnm
       - ./data/xdebug/php84.ini:/usr/local/etc/php/conf.d/zz-xdebug.ini:ro
 
   php83:
@@ -100,11 +103,12 @@ services:
       args:
         <<: *php-args
         DANAV_PHP_VERSION: "8.3"
-    image: danavbox/php:8.3-r3-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
+    image: danavbox/php:8.3-r4-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
     container_name: danav_php83
     volumes:
       - *php-ini
       - *www
+      - *fnm
       - ./data/xdebug/php83.ini:/usr/local/etc/php/conf.d/zz-xdebug.ini:ro
     profiles: [php83]
 
@@ -115,11 +119,12 @@ services:
       args:
         <<: *php-args
         DANAV_PHP_VERSION: "8.2"
-    image: danavbox/php:8.2-r3-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
+    image: danavbox/php:8.2-r4-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
     container_name: danav_php82
     volumes:
       - *php-ini
       - *www
+      - *fnm
       - ./data/xdebug/php82.ini:/usr/local/etc/php/conf.d/zz-xdebug.ini:ro
     profiles: [php82]
 
@@ -130,11 +135,12 @@ services:
       args:
         <<: *php-args
         DANAV_PHP_VERSION: "7.4"
-    image: danavbox/php:7.4-r3-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
+    image: danavbox/php:7.4-r4-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
     container_name: danav_php74
     volumes:
       - *php-ini
       - *www
+      - *fnm
       - ./data/xdebug/php74.ini:/usr/local/etc/php/conf.d/zz-xdebug.ini:ro
     profiles: [php74]
 

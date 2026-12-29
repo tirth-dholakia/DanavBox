@@ -82,10 +82,16 @@ Usage: ${DANAV} <command> [arguments]
   php <args>          Run PHP
   composer <args>     Run Composer
   artisan <args>      Run Laravel's artisan from the current project
-  node|npm|npx <args> Run Node.js tools
+  node|npm|npx|pnpm <args>
+                      Run Node.js tools, with the version in .node-version or .nvmrc
 
 Inside www/<project>, these run in that same folder with the project's PHP version.
 Put a version first to choose another one: ${DANAV} shell 7.4, ${DANAV} php 8.2 -v
+
+  node-use <version>  Set the project's Node.js version: 22, 22.11.0 or lts
+  dev [options]       Run the project's development server (Vite, Astro and others)
+  build [options]     Build the project. Both use pnpm if there is a pnpm-lock.yaml,
+                      and npm if not
 HELP
 }
 
@@ -111,7 +117,7 @@ prepare() {
         info "Created .env from .env.example"
     fi
     # Created here so Docker does not create them as root.
-    mkdir -p "$DANAV_ROOT"/data/{mysql,rustfs,meilisearch,postgres} "$CERTS" "$XDEBUG"
+    mkdir -p "$DANAV_ROOT"/data/{mysql,rustfs,meilisearch,postgres,fnm} "$CERTS" "$XDEBUG"
     local version
     for version in "${PHP_VERSIONS[@]}"; do
         [[ -f $XDEBUG/$(php_service "$version").ini ]] || write_xdebug "$version" off
@@ -1292,19 +1298,38 @@ doctor_access() {
     fi
 }
 
+doctor_node() {
+    local tools
+    section "Frontend tools"
+    # shellcheck disable=SC2016 # expanded by the container's shell
+    tools=$(compose exec -T php84 sh -c 'node=$(node -v) && npm=$(npm -v) && pnpm=$(pnpm -v) &&
+        fnm=$(fnm --version) && echo "Node.js $node, npm $npm, pnpm $pnpm and $fnm"' </dev/null 2>/dev/null || true)
+    if [[ -z $tools ]]; then
+        report FAIL "Node.js, npm, pnpm or fnm is missing in danav_php84" "$DANAV up"
+    else
+        report PASS "danav_php84 has $tools"
+        if compose exec -T php84 test -w /opt/fnm </dev/null >/dev/null 2>&1; then
+            report PASS "Projects can install other Node.js versions"
+        else
+            report WARN "PHP's user cannot write to data/fnm, so other Node.js versions cannot be installed" \
+                "sudo chown -R $(id -u):$(id -g) $DANAV_ROOT/data/fnm"
+        fi
+    fi
+}
+
 doctor_proxies() {
-    local name port
+    local name port target
     section "Proxies"
     while read -r name port; do
-        if [[ -e $DANAV_ROOT/www/$name ]]; then
+        if [[ -e $DANAV_ROOT/www/$name/htdocs ]]; then
             report WARN "The proxy $name hides the project www/$name" "$DANAV proxy remove $name"
         fi
         if ! grep -qx nginx <<<"$active"; then
             report WARN "$name cannot be checked, because danav_nginx is not running" "$DANAV up"
-        elif proxy_answers "$port"; then
-            report PASS "$(proxy_url "$name") reaches port $port"
+        elif target=$(proxy_target "$name" "$port"); then
+            report PASS "$(proxy_url "$name") reaches port $port in $target"
         else
-            report WARN "$(proxy_url "$name"): $(proxy_problem "$port")" "$(proxy_fix "$port")"
+            report WARN "$(proxy_url "$name"): $(proxy_problem "$name" "$port")" "$(proxy_fix "$name" "$port")"
         fi
     done < <(proxies)
 }
@@ -1320,6 +1345,7 @@ run_doctor() {
         doctor_ports
         doctor_https
         if [[ -n $active ]]; then doctor_access; fi
+        if grep -qx php84 <<<"$active"; then doctor_node; fi
         if [[ -n $(proxies) ]]; then doctor_proxies; fi
     fi
     printf '\n%s passed, %s warnings, %s failed\n' "$passed" "$warned" "$failed"
@@ -1396,6 +1422,11 @@ cmd_rm() {
     write_php_map
     reload_nginx
     if [[ $in_map -eq 1 ]]; then info "Removed its PHP version from nginx"; fi
+    for arg in "$project" "$project-vite"; do
+        if grep -q "^$arg " <<<"$(proxies)"; then
+            info "Kept the proxy '$arg'. To remove it: $DANAV proxy remove $arg"
+        fi
+    done
     if [[ $has_db -eq 1 ]]; then
         db_drop "$database" --force
     elif [[ $drop_db -eq 1 ]]; then
@@ -1795,6 +1826,7 @@ cmd_php-use() {
 
     printf '%s\n' "$version" > "$DANAV_ROOT/www/$project/.php-version"
     write_php_map
+    write_proxies
     refresh_cert
     start_php "$version"
     reload_nginx
@@ -1805,6 +1837,7 @@ cmd_php-sync() {
     local name version active
     [[ $# -eq 0 ]] || die "Usage: ${DANAV} php-sync"
     write_php_map
+    write_proxies
     refresh_cert
     reload_nginx
     active=$(running)
@@ -1825,7 +1858,7 @@ proxy_usage() {
     cat <<HELP
 ${BOLD}Proxies for development servers${RESET}
 
-  ${DANAV} proxy add <app> <port> [--force]  Send https://<app>$(setting DANAV_TLD_SUFFIX .loc) to a port in Ubuntu
+  ${DANAV} proxy add <app> <port> [--force]  Send https://<app>$(setting DANAV_TLD_SUFFIX .loc) to a development server
                                          --force replaces an existing proxy
   ${DANAV} proxy list                        Show each address, and if its server answers
   ${DANAV} proxy remove <app>                Remove it (also: rm)
@@ -1833,8 +1866,12 @@ ${BOLD}Proxies for development servers${RESET}
   ${DANAV} proxy add blog 4321               Astro
   ${DANAV} proxy add shop 5173               Vite
 
-The server has to listen on 0.0.0.0, not only on localhost. For most tools, add
---host 0.0.0.0 to the command that starts it. Details are in README.md.
+The server can run in Ubuntu, or in the PHP container with ${DANAV} dev. If both answer,
+Ubuntu's is used. In Ubuntu it has to listen on 0.0.0.0, not only on localhost. For most
+tools, add --host 0.0.0.0 to the command that starts it. Details are in README.md.
+
+A project with an htdocs folder already has an address, so give its Vite server another
+name: ${DANAV} proxy add shop-vite 5173
 HELP
 }
 
@@ -1850,9 +1887,17 @@ proxies() {
     done
 }
 
+# The PHP service where `danav dev` runs for a proxy. <app>-vite belongs to the project <app>.
+proxy_php() { # <app>
+    local project=$1
+    if [[ ! -d $DANAV_ROOT/www/$1 && -d $DANAV_ROOT/www/${1%-vite} ]]; then project=${1%-vite}; fi
+    php_service "$(project_php "$project" 2>/dev/null)"
+}
+
 # Behaves like the project rule in vhost.conf: same names, HTTPS and redirect.
 write_proxy() { # <app> <port>
-    local tls=''
+    local tls='' service
+    service=$(proxy_php "$1")
     if has_cert; then tls=$'\n    listen 443 ssl;'; fi
     cat > "$PROXIES/$1.tmp" <<NGINX
 # Generated by danav proxy, port $2
@@ -1870,28 +1915,39 @@ NGINX
     fi
     cat >> "$PROXIES/$1.tmp" <<NGINX
 
+    proxy_http_version 1.1;
+    proxy_set_header Host              \$http_host;
+    proxy_set_header Upgrade           \$http_upgrade;
+    proxy_set_header Connection        \$connection_upgrade;
+    proxy_set_header X-Real-IP         \$remote_addr;
+    proxy_set_header X-Forwarded-For   \$proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto \$scheme;
+
+    # For live reload and streamed responses.
+    proxy_buffering off;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 1h;
+    proxy_send_timeout 1h;
+    recursive_error_pages on;
+
+    # First a server in Ubuntu.
     location / {
         proxy_pass http://host.docker.internal:$2;
-        proxy_http_version 1.1;
-        proxy_set_header Host              \$http_host;
-        proxy_set_header Upgrade           \$http_upgrade;
-        proxy_set_header Connection        \$connection_upgrade;
-        proxy_set_header X-Real-IP         \$remote_addr;
-        proxy_set_header X-Forwarded-For   \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
+        error_page 502 504 = @php_container;
+    }
 
-        # For live reload and streamed responses.
-        proxy_buffering off;
-        proxy_connect_timeout 5s;
-        proxy_read_timeout 1h;
-        proxy_send_timeout 1h;
-        error_page 502 504 @server_unavailable;
+    # Then one that \`danav dev\` started. The variable makes nginx look the name up for each
+    # request, so it also starts while that container is stopped.
+    location @php_container {
+        set \$danav_server http://$service:$2;
+        proxy_pass \$danav_server;
+        error_page 502 504 = @server_unavailable;
     }
 
     # Only for nginx's own errors. Error pages from the server pass through.
     location @server_unavailable {
         default_type text/plain;
-        return 502 "Nothing answers on port $2 for $1. Start its development server, and make it listen on 0.0.0.0. Check with: ./danav proxy list\\n";
+        return 502 "Nothing answers on port $2 for $1. Start its development server with ./danav dev, or in Ubuntu listening on 0.0.0.0. Check with: ./danav proxy list\\n";
     }
 }
 NGINX
@@ -1912,36 +1968,53 @@ proxy_url() { # <app>
     fi
 }
 
-# Asked from inside nginx, because that is where requests come from.
-proxy_answers() { # <port>
-    compose exec -T nginx nc -z -w 2 host.docker.internal "$1" </dev/null >/dev/null 2>&1
+# Prints where the server runs. Asked from inside nginx, where requests come from.
+proxy_target() { # <app> <port>
+    local service
+    service=$(proxy_php "$1")
+    if compose exec -T nginx nc -z -w 2 host.docker.internal "$2" </dev/null >/dev/null 2>&1; then
+        printf 'Ubuntu'
+    elif compose exec -T nginx nc -z -w 2 "$service" "$2" </dev/null >/dev/null 2>&1; then
+        printf 'danav_%s' "$service"
+    else
+        return 1
+    fi
 }
 
 listens_in_ubuntu() { [[ -n $(ss -H -lnt "sport = :$1") ]]; }
 
-proxy_problem() { # <port>
-    if listens_in_ubuntu "$1"; then
-        printf 'the server on port %s only accepts connections from Ubuntu itself' "$1"
+# Listens on localhost in the PHP container, which can be IPv4 or IPv6.
+listens_in_php() { # <app> <port>
+    local service
+    service=$(proxy_php "$1")
+    php_port_open "$service" "$2" || php_port_open "$service" "$2" '[::1]'
+}
+
+proxy_problem() { # <app> <port>
+    if listens_in_ubuntu "$2"; then
+        printf 'the server on port %s only accepts connections from Ubuntu itself' "$2"
+    elif listens_in_php "$1" "$2"; then
+        printf 'the server on port %s only accepts connections from danav_%s itself' "$2" "$(proxy_php "$1")"
     else
-        printf 'nothing answers on port %s' "$1"
+        printf 'nothing answers on port %s' "$2"
     fi
 }
 
-proxy_fix() { # <port>
-    if listens_in_ubuntu "$1"; then
+proxy_fix() { # <app> <port>
+    if listens_in_ubuntu "$2" || listens_in_php "$1" "$2"; then
         printf 'Make it listen on 0.0.0.0, for example with --host 0.0.0.0'
     else
-        printf 'Start the development server, listening on 0.0.0.0'
+        printf 'Start it with %s dev in the project, or in Ubuntu listening on 0.0.0.0' "$DANAV"
     fi
 }
 
 proxy_list() {
     local name port state
     while read -r name port; do
-        if proxy_answers "$port"; then
-            state="${GREEN}answers${RESET}"
+        if state=$(proxy_target "$name" "$port"); then
+            state="${GREEN}answers in $state${RESET}"
         else
-            state="${RED}$(proxy_problem "$port")${RESET}"
+            state="${RED}$(proxy_problem "$name" "$port")${RESET}"
         fi
         printf '  %-14s %s -> port %s  %s\n' "$name" "$(proxy_url "$name")" "$port" "$state"
     done < <(proxies)
@@ -1977,8 +2050,8 @@ proxy_add() {
     [[ $port =~ ^[1-9][0-9]{0,4}$ && $port -le 65535 ]] \
         || die "Invalid port '$port'. Use a number from 1 to 65535."
     [[ $app != demo ]] || die "demo is the DanavBox dashboard. Choose another name."
-    [[ ! -e $DANAV_ROOT/www/$app && ! -L $DANAV_ROOT/www/$app ]] \
-        || die "www/$app is a project, so its address is taken. Choose another name."
+    [[ ! -e $DANAV_ROOT/www/$app/htdocs && ! -L $DANAV_ROOT/www/$app/htdocs ]] \
+        || die "www/$app has an htdocs folder, so PHP uses its address. Choose another name, such as: ${DANAV} proxy add $app-vite $port"
 
     file="$PROXIES/$app.conf"
     if [[ -e $file ]]; then
@@ -1996,8 +2069,8 @@ proxy_add() {
     info "$(proxy_url "$app") now goes to port $port"
     printf '    http://%s.localhost%s works too, with no DNS setup\n' "$app" \
         "$(port_part "$(setting DANAV_HTTP_PORT 80)" 80)"
-    if ! proxy_answers "$port"; then
-        warn "$(proxy_problem "$port"). $(proxy_fix "$port")."
+    if ! proxy_target "$app" "$port" >/dev/null; then
+        warn "$(proxy_problem "$app" "$port"). $(proxy_fix "$app" "$port")."
     fi
 }
 
@@ -2147,7 +2220,7 @@ cmd_share() {
     else
         warn "This puts $project on the internet. Anyone who has the address can open it."
     fi
-    if [[ -d $DANAV_ROOT/www/$project ]]; then
+    if [[ -d $DANAV_ROOT/www/$project/htdocs ]]; then
         echo "PHP errors are shown in full here, and can reveal code and passwords." >&2
         if [[ $(xdebug_state "$(project_php "$project")") == ON ]]; then
             warn "Xdebug is on, so visitors could start it. Switch it off with: ${DANAV} xdebug off"
@@ -2210,7 +2283,8 @@ complete_words() { # <words after danav...>
     if [[ $count -gt 1 ]]; then before=${*: -2:1}; fi
     if [[ $count -le 1 ]]; then
         printf '%s\n' up down restart status new rm doctor install uninstall update ssl logs dns db pg \
-            php-use php-sync proxy share xdebug shell php composer artisan node npm npx help
+            php-use php-sync proxy share xdebug shell php composer artisan node npm npx pnpm \
+            node-use dev build help
         return
     fi
     case $command in
@@ -2265,7 +2339,9 @@ complete_words() { # <words after danav...>
                 timeout 2 docker exec danav_postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -Atc "SELECT datname FROM pg_database WHERE NOT datistemplate"'
             fi
             ;;
-        shell | php | composer | artisan | node | npm | npx)
+        node-use) if [[ $count -eq 2 ]]; then printf '%s\n' lts 26 24 22 20; fi ;;
+        dev) printf '%s\n' --port --host ;;
+        shell | php | composer | artisan | node | npm | npx | pnpm)
             if [[ $count -eq 2 ]]; then printf '%s\n' "${PHP_VERSIONS[@]}"; fi
             echo @files
             ;;
@@ -2370,6 +2446,266 @@ in_php() {
     compose exec "${flags[@]}" --workdir "$dir" "$service" "$@"
 }
 
+# --- Node.js ------------------------------------------------------------------
+
+# The folder of the project that the caller is in, or nothing.
+project_dir() {
+    local here
+    here=$(pwd -P)
+    [[ $here == "$DANAV_ROOT"/www/[!.]* ]] || return 0
+    here=${here#"$DANAV_ROOT"/www/}
+    printf '%s/www/%s' "$DANAV_ROOT" "${here%%/*}"
+}
+
+# The nearest file with one of these names, from the current folder up to the project's.
+find_up() { # <name...>
+    local top dir name
+    top=$(project_dir)
+    [[ -n $top ]] || return 0
+    dir=$(pwd -P)
+    while true; do
+        for name in "$@"; do
+            if [[ -f $dir/$name ]]; then printf '%s/%s' "$dir" "$name"; return; fi
+        done
+        if [[ $dir == "$top" ]]; then return; fi
+        dir=$(dirname "$dir")
+    done
+}
+
+# Like in_php, with the Node.js version from the project's .node-version or .nvmrc.
+in_node() { # <PHP version or ''> <command...>
+    local version=$1 file script
+    shift
+    file=$(find_up .node-version .nvmrc)
+    # shellcheck disable=SC2016 # expanded by the container's shell
+    script='
+        file=$1 danav=$2
+        shift 2
+        case $file:$1 in
+            :node | :npm | :npx | :bash) ;;
+            *)
+                if ! command -v fnm >/dev/null; then
+                    echo "This PHP container is from before fnm and pnpm were added. Update it with: $danav up" >&2
+                    exit 1
+                fi
+                ;;
+        esac
+        if [ -n "$file" ]; then
+            ok=1
+            folder=$(mktemp -d)
+            use() { FNM_MULTISHELL_PATH=$folder/node fnm use "$@" "$file" </dev/null 2>&1; }
+            if ! use >/dev/null; then
+                wanted=$(head -n 1 "$file")
+                echo "Installing Node.js $wanted, from ${file#/var/www/}" >&2
+                # One at a time, because the PHP containers share this folder.
+                exec 9>"$FNM_DIR/.lock"
+                flock 9
+                if ! message=$(use --install-if-missing); then
+                    rm -rf "$folder"
+                    printf "%s\n" "$message" | grep "^error" >&2 || printf "%s\n" "$message" >&2
+                    echo "Could not install Node.js \"$wanted\". Check the version in ${file#/var/www/} and your internet connection." >&2
+                    # A shell is still useful, with the default version.
+                    [ "$1" = bash ] || exit 1
+                    ok=0
+                fi
+                exec 9>&-
+            fi
+            if [ "$ok" = 1 ]; then
+                PATH=$(readlink -f "$folder/node")/bin:$PATH
+                export PATH
+            fi
+            rm -rf "$folder"
+        fi
+        exec "$@"'
+    in_php "$version" sh -c "$script" sh "${file:+/var/www/${file#"$DANAV_ROOT"/www/}}" "$DANAV" "$@"
+}
+
+cmd_node-use() {
+    local version=${1-} top old='' found
+    [[ $# -eq 1 ]] || die "Usage: ${DANAV} node-use <version>, such as 22, 22.11.0 or lts"
+    [[ $version =~ ^(v?[0-9]+(\.[0-9]+){0,2}|lts|lts/(\*|[a-z]+))$ ]] \
+        || die "Invalid Node.js version '$version'. Use a number such as 22 or 22.11.0, or lts."
+    top=$(project_dir)
+    [[ -n $top ]] || die "Run this inside a project, such as $DANAV_ROOT/www/myapp."
+    version=${version#v}
+    if [[ $version == lts ]]; then version='lts/*'; fi
+
+    # The file is only written once the version is there.
+    # shellcheck disable=SC2016 # expanded by the container's shell
+    in_php '' sh -c 'command -v fnm >/dev/null || { echo "Update this PHP container with: $2 up" >&2; exit 1; }
+        flock "$FNM_DIR/.lock" fnm install "$1"' sh "$version" "$DANAV" </dev/null \
+        || die "Could not install Node.js $version, so nothing was changed."
+    if [[ -f $top/.node-version ]]; then old=$(< "$top/.node-version"); fi
+    printf '%s\n' "$version" > "$top/.node-version"
+    info "$(basename "$top") now uses Node.js $version${old:+ (it was $old)}, from www/$(basename "$top")/.node-version"
+    if [[ -f $top/.nvmrc ]]; then info "It goes before the .nvmrc in the same folder"; fi
+    found=$(find_up .node-version .nvmrc)
+    if [[ $found != "$top/.node-version" ]]; then
+        warn "This subfolder still uses its own file: $found"
+    fi
+}
+
+# Goes to the folder of the package that the caller is in.
+enter_package() { # <command>
+    local top file
+    top=$(project_dir)
+    [[ -n $top ]] || die "Run ${DANAV} $1 inside a project, such as $DANAV_ROOT/www/myapp."
+    file=$(find_up package.json)
+    [[ -n $file ]] || die "There is no package.json in ${top#"$DANAV_ROOT"/}, so there is nothing to run."
+    cd "$(dirname "$file")"
+    if [[ ! -d node_modules && ! -d $top/node_modules ]]; then
+        warn "There is no node_modules folder. If this fails, first run: ${DANAV} $(package_manager) install"
+    fi
+}
+
+package_manager() {
+    if [[ $(find_up pnpm-lock.yaml package-lock.json) == */pnpm-lock.yaml ]]; then echo pnpm; else echo npm; fi
+}
+
+# Sets RUN to the command that runs a script from package.json.
+script_command() { # <script> [arguments...]
+    RUN=("$(package_manager)" run "$1")
+    shift
+    # npm keeps options for itself unless they come after "--"; pnpm passes everything on.
+    if [[ $# -gt 0 && ${RUN[0]} == npm ]]; then RUN+=(--); fi
+    RUN+=("$@")
+}
+
+cmd_build() {
+    local RUN
+    if [[ ${1-} == -- ]]; then shift; fi
+    enter_package build
+    script_command build "$@"
+    in_node '' "${RUN[@]}"
+}
+
+# Prints vite or astro if the dev script ends with that tool, so that options can be added.
+dev_tool() { # <script>
+    local last=${1##*[;&|]} prefix='^[[:space:]]*(([A-Za-z_]+=[^[:space:]]*|cross-env|npx|pnpm exec)[[:space:]]+)*'
+    if [[ $last =~ $prefix(vite|vp[[:space:]]+dev|astro[[:space:]]+(dev|start))([[:space:]]+([^[:space:]]+))?([[:space:]]|$) ]]; then
+        case ${BASH_REMATCH[6]} in build | preview | optimize) return ;; esac
+        if [[ ${BASH_REMATCH[3]} == astro* ]]; then echo astro; else echo vite; fi
+    fi
+}
+
+# Something answers on this port in a PHP container, for example another project's server.
+php_port_open() { # <service> <port> [address]
+    # shellcheck disable=SC2016 # expanded by PHP
+    compose exec -T "$1" php -r 'exit(@fsockopen($argv[1], (int) $argv[2], $code, $text, 2) ? 0 : 1);' \
+        "${3:-127.0.0.1}" "$2" </dev/null >/dev/null 2>&1
+}
+
+# Runs when `danav dev` ends for any reason, also when its terminal is closed.
+end_dev() {
+    # shellcheck disable=SC2016 # expanded by the container's shell
+    docker exec "$DEV_CONTAINER" sh -c '
+        find_it() { grep -lsz "^DANAV_DEV_ID=$1\$" /proc/[0-9]*/environ | cut -d/ -f3; }
+        pids=$(find_it "$1")
+        [ -z "$pids" ] || kill $pids 2>/dev/null
+        for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+            pids=$(find_it "$1")
+            [ -n "$pids" ] || exit 0
+            sleep 0.2
+        done
+        kill -KILL $pids 2>/dev/null' sh "$DEV_ID" >/dev/null 2>&1 || true
+}
+
+# How a page from PHP finds Vite, which has an address of its own.
+vite_config_hint() { # <proxy>
+    local protocol=ws port
+    port=$(setting DANAV_HTTP_PORT 80)
+    if has_cert; then protocol=wss port=$(setting DANAV_HTTPS_PORT 443); fi
+    grep -qsF -- "$1$SUFFIX" vite.config.* && return
+    cat >&2 <<HINT
+
+PHP serves this project, so its pages have to load Vite from another address. Add this
+line to "server" in vite.config.js:
+
+  server: {
+      hmr: { protocol: '$protocol', host: '$1$SUFFIX', clientPort: $port },
+      ...
+  },
+
+HINT
+}
+
+cmd_dev() {
+    local RUN project name names script tool port='' has_proxy=0 service pid status=0 options=() given
+    if [[ ${1-} == -- ]]; then shift; fi
+    if [[ ${1-} =~ ^[0-9]+\.[0-9]+$ ]]; then
+        die "dev always uses the project's own PHP container, because its proxy goes there."
+    fi
+    enter_package dev
+    project=$(basename "$(project_dir)")
+    service=$(php_service "$(project_php "$project")")
+    # shellcheck disable=SC2016 # expanded by PHP
+    script=$(in_php '' php -r '$package = json_decode(file_get_contents("package.json"), true);
+        echo $package["scripts"]["dev"] ?? "";' </dev/null)
+    [[ -n $script ]] || die "package.json has no \"dev\" script."
+    tool=$(dev_tool "$script")
+
+    # PHP already answers on the project's own name if there is an htdocs folder.
+    names=("$project" "$project-vite")
+    if [[ -d $DANAV_ROOT/www/$project/htdocs ]]; then names=("$project-vite"); fi
+    for name in "${names[@]}"; do
+        port=$(proxies | sed -n "s/^$name //p")
+        if [[ -n $port ]]; then break; fi
+    done
+    if [[ -z $port ]]; then name=${names[0]}; else has_proxy=1; fi
+
+    given=" $script $* "
+    if [[ -n $tool && $given != *' --host'[\ =]* ]]; then options+=(--host 0.0.0.0); fi
+    if [[ $given =~ \ --port[\ =]+([0-9]+) ]]; then
+        if [[ -n $port && $port != "${BASH_REMATCH[1]}" ]]; then
+            warn "The proxy $name goes to port $port, not ${BASH_REMATCH[1]}."
+        fi
+        port=${port:-${BASH_REMATCH[1]}}
+    else
+        if [[ $has_proxy -eq 1 ]]; then
+            if php_port_open "$service" "$port"; then
+                die "Port $port is already used in danav_$service, perhaps by another ${DANAV} dev."
+            fi
+        elif [[ -n $tool ]]; then
+            # The usual port, or the next one that is free and that no other proxy uses.
+            if [[ $tool == vite ]]; then port=5173; else port=4321; fi
+            while grep -q " $port\$" <<<"$(proxies)" || php_port_open "$service" "$port"; do
+                port=$((port + 1))
+            done
+        fi
+        case $tool in
+            vite) options+=(--port "$port" --strictPort) ;;
+            astro) options+=(--port "$port") ;;
+        esac
+    fi
+
+    if [[ -z $tool ]]; then
+        echo "danav does not know the tool in \"$script\". Make it listen on 0.0.0.0 to use a proxy." >&2
+    fi
+    if [[ $has_proxy -eq 1 ]]; then
+        if listens_in_ubuntu "$port"; then
+            warn "Port $port is also in use in Ubuntu, and the proxy goes there first. Stop that program."
+        fi
+        info "Address: $(proxy_url "$name") (port $port)"
+    else
+        info "To open this in the browser, run this in another terminal: ${DANAV} proxy add $name ${port:-<port>}"
+    fi
+    if [[ $tool == vite && -d $DANAV_ROOT/www/$project/htdocs ]]; then vite_config_hint "$name"; fi
+
+    DEV_CONTAINER=danav_$service DEV_ID=$$-$RANDOM$RANDOM
+    trap end_dev EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    script_command dev "${options[@]}" "$@"
+    # In the background, because Bash only acts on signals while it waits. Vite and Astro
+    # refuse names they do not know, and this lets the proxy's name in.
+    in_node '' env "DANAV_DEV_ID=$DEV_ID" "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=$name$SUFFIX" \
+        "${RUN[@]}" <&0 &
+    pid=$!
+    wait "$pid" || status=$?
+    return "$status"
+}
+
 main() {
     local command=${1:-help} version=''
     if [[ $# -gt 0 ]]; then shift; fi
@@ -2388,7 +2724,7 @@ main() {
             case ${1:-help} in help | -h | --help) share_usage; return ;; esac
             ;;
         __complete) complete_words "$@" 2>/dev/null || true; return ;;
-        up | down | restart | status | ssl | dns | pg | logs | rm | doctor | install | uninstall | update | php-use | php-sync | xdebug | shell | php | composer | artisan | node | npm | npx) ;;
+        up | down | restart | status | ssl | dns | pg | logs | rm | doctor | install | uninstall | update | php-use | php-sync | xdebug | shell | php | composer | artisan | node | npm | npx | pnpm | node-use | dev | build) ;;
         *) usage >&2; die "Unknown command '$command'." ;;
     esac
 
@@ -2403,7 +2739,7 @@ main() {
     prepare
 
     case $command in
-        up | down | restart | status | ssl | dns | db | pg | logs | new | rm | update | proxy | share | php-use | php-sync | xdebug)
+        up | down | restart | status | ssl | dns | db | pg | logs | new | rm | update | proxy | share | php-use | php-sync | xdebug | node-use | dev | build)
             "cmd_$command" "$@"
             return
             ;;
@@ -2416,8 +2752,9 @@ main() {
         supported_php "$version" || die "PHP '$version' is not available. Choose from: ${PHP_VERSIONS[*]}"
     fi
     case $command in
-        shell) in_php "$version" bash "$@" ;;
+        shell) in_node "$version" bash "$@" ;;
         artisan) in_php "$version" php artisan "$@" ;;
+        node | npm | npx | pnpm) in_node "$version" "$command" "$@" ;;
         *) in_php "$version" "$command" "$@" ;;
     esac
 }
