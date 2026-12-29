@@ -1,5 +1,34 @@
 name: danavbox
 
+# Shared by every PHP version. The image tags below contain every build setting,
+# so changing one in .env triggers a build.
+x-php-args: &php-args
+  DANAV_NODE_VERSION: ${DANAV_NODE_VERSION:-lts}
+  DANAV_UID: ${DANAV_UID:-1000}
+  DANAV_GID: ${DANAV_GID:-1000}
+
+x-php: &php
+  restart: unless-stopped
+  user: "${DANAV_UID:-1000}:${DANAV_GID:-1000}"
+  environment:
+    DANAV_TLD_SUFFIX: ${DANAV_TLD_SUFFIX:-.loc}
+    DANAV_DEFAULT_PHP_VERSION: ${DANAV_DEFAULT_PHP_VERSION:-8.4}
+    DANAV_DB_HOST: mysql
+    DANAV_DB_USER: root
+    DANAV_DB_PASSWORD: ${DANAV_DB_ROOT_PASSWORD:-danav}
+  volumes:
+    - ./config/php/custom.ini:/usr/local/etc/php/conf.d/zz-danav.ini:ro
+    - ./www:/var/www
+  networks:
+    - danav_net
+  healthcheck:
+    test: ["CMD", "php", "-r", "@fsockopen('127.0.0.1', 9000) || exit(1);"]
+    interval: 10s
+    timeout: 3s
+    retries: 5
+    start_period: 20s
+    start_interval: 1s
+
 services:
   nginx:
     image: nginx:stable-alpine
@@ -17,10 +46,12 @@ services:
     volumes:
       - ./config/nginx/vhost.conf:/etc/nginx/templates/default.conf.template:ro
       - ./config/nginx/ssl-check.sh:/docker-entrypoint.d/25-danav-ssl-check.sh:ro
+      # The whole folder, so nginx sees php-upstreams.map when danav replaces it.
+      - ./config/nginx:/etc/nginx/danav:ro
       - ./data/certs:/etc/nginx/certs:ro
       - ./www:/var/www:ro
     depends_on:
-      - php
+      - php84
     networks:
       - danav_net
     healthcheck:
@@ -31,36 +62,49 @@ services:
       start_period: 20s
       start_interval: 1s
 
-  php:
+  # Always on: the dashboard and the default version use it.
+  php84:
+    <<: *php
     build:
       context: ./config/php
       args:
-        DANAV_PHP_VERSION: ${DANAV_PHP_VERSION:-8.4}
-        DANAV_NODE_VERSION: ${DANAV_NODE_VERSION:-lts}
-        DANAV_UID: ${DANAV_UID:-1000}
-        DANAV_GID: ${DANAV_GID:-1000}
-    # Every build setting is in the tag, so changing one triggers a build.
-    image: danavbox/php:${DANAV_PHP_VERSION:-8.4}-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
-    container_name: danav_php
-    restart: unless-stopped
-    user: "${DANAV_UID:-1000}:${DANAV_GID:-1000}"
-    environment:
-      DANAV_TLD_SUFFIX: ${DANAV_TLD_SUFFIX:-.loc}
-      DANAV_DB_HOST: mysql
-      DANAV_DB_USER: root
-      DANAV_DB_PASSWORD: ${DANAV_DB_ROOT_PASSWORD:-danav}
-    volumes:
-      - ./config/php/custom.ini:/usr/local/etc/php/conf.d/zz-danav.ini:ro
-      - ./www:/var/www
-    networks:
-      - danav_net
-    healthcheck:
-      test: ["CMD", "php", "-r", "@fsockopen('127.0.0.1', 9000) || exit(1);"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-      start_period: 20s
-      start_interval: 1s
+        <<: *php-args
+        DANAV_PHP_VERSION: "8.4"
+    image: danavbox/php:8.4-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
+    container_name: danav_php84
+
+  php83:
+    <<: *php
+    build:
+      context: ./config/php
+      args:
+        <<: *php-args
+        DANAV_PHP_VERSION: "8.3"
+    image: danavbox/php:8.3-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
+    container_name: danav_php83
+    profiles: [php83]
+
+  php82:
+    <<: *php
+    build:
+      context: ./config/php
+      args:
+        <<: *php-args
+        DANAV_PHP_VERSION: "8.2"
+    image: danavbox/php:8.2-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
+    container_name: danav_php82
+    profiles: [php82]
+
+  php74:
+    <<: *php
+    build:
+      context: ./config/php
+      args:
+        <<: *php-args
+        DANAV_PHP_VERSION: "7.4"
+    image: danavbox/php:7.4-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
+    container_name: danav_php74
+    profiles: [php74]
 
   mysql:
     image: ${DANAV_DB_IMAGE:-mariadb:11}
@@ -84,6 +128,29 @@ services:
       retries: 5
       start_period: 90s
       start_interval: 2s
+
+  dns:
+    build: ./config/dnsmasq
+    image: danavbox/dns
+    container_name: danav_dns
+    profiles: [dns]
+    restart: unless-stopped
+    ports:
+      # danav fills in WSL's own address, because Windows cannot reach DNS on
+      # 127.0.0.1 in WSL's default network mode.
+      - "${DANAV_DNS_BIND_IP:-127.0.0.1}:${DANAV_DNS_PORT:-53}:53/udp"
+      - "${DANAV_DNS_BIND_IP:-127.0.0.1}:${DANAV_DNS_PORT:-53}:53/tcp"
+    volumes:
+      - ./config/dnsmasq/dnsmasq.conf:/etc/dnsmasq.conf:ro
+    networks:
+      - danav_net
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "53"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+      start_interval: 1s
 
   mailpit:
     image: axllent/mailpit:latest

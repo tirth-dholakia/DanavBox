@@ -1,4 +1,5 @@
 # syntax=docker/dockerfile:1
+# Builds every DanavBox PHP version: 7.4, 8.2, 8.3 and 8.4.
 ARG DANAV_PHP_VERSION=8.4
 ARG DANAV_NODE_VERSION=lts
 
@@ -8,10 +9,18 @@ FROM mlocati/php-extension-installer:2 AS installer
 
 FROM php:${DANAV_PHP_VERSION}-fpm
 
+# PHP 7.4 images use Debian 11, whose packages have moved to Debian's archive.
+RUN if grep -q bullseye /etc/os-release; then \
+        printf 'deb http://archive.debian.org/%s main\n' \
+            'debian bullseye' 'debian-security bullseye-security' \
+            > /etc/apt/sources.list; \
+    fi
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git less unzip
 
-# Picks the right system libraries and extension versions for each PHP version.
+# Handles the differences between PHP versions: system libraries, gd's configure
+# flags, and the newest redis release that still supports each version.
 # mysqli is included because WordPress needs it.
 COPY --from=installer /usr/bin/install-php-extensions /usr/local/bin/
 RUN install-php-extensions \

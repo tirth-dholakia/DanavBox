@@ -1,0 +1,17 @@
+# `./danav dns init` and `./danav up` turn this into dnsmasq.conf.
+
+# Answer every name below the project suffix, and the suffix itself.
+address=/${DANAV_TLD}/127.0.0.1
+local=/${DANAV_TLD}/
+
+# Refuse everything else. Windows only sends project names here, so normal
+# internet DNS never depends on this container and lookups cannot loop.
+no-resolv
+no-hosts
+
+# Accept queries from Windows, not only from the container's own network.
+interface=eth0
+
+# Show messages in `./danav logs dns`. Uncomment to see every lookup.
+log-facility=-
+#log-queries

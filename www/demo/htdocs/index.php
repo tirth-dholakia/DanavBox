@@ -33,6 +33,16 @@ function findProjects(): array
     return array_values(preg_grep('/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/', $names) ?: []);
 }
 
+/** Same rules as ./danav: 8.2 or 8.2.x if supported, otherwise the default. */
+function projectPhp(string $project): string
+{
+    $file = "/var/www/$project/.php-version";
+    $wanted = is_readable($file) ? trim((string) strtok((string) file_get_contents($file), "\n")) : '';
+    return preg_match('/^(8\.4|8\.3|8\.2|7\.4)(\.\d+)?$/', $wanted, $match)
+        ? $match[1]
+        : (getenv('DANAV_DEFAULT_PHP_VERSION') ?: '8.4');
+}
+
 // Keep the address style (.loc or .localhost), scheme and port of this visit.
 $hostHeader = strtolower($_SERVER['HTTP_HOST'] ?? 'demo.localhost');
 $host = (string) preg_replace('/:\d+$/', '', $hostHeader);
@@ -52,6 +62,7 @@ natcasesort($extensions);
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DanavBox</title>
+<link rel="icon" type="image/png" href="/logo.png">
 <style>
 :root {
     color-scheme: light dark;
@@ -67,7 +78,10 @@ natcasesort($extensions);
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
 main { max-width: 60rem; margin: 0 auto; padding: 2.5rem 1.25rem; }
-h1 { margin: 0; font-size: 1.75rem; }
+header { display: flex; align-items: center; gap: 1rem; }
+/* The logo has dark parts, so it keeps its white background in dark mode. */
+header img { flex: none; border: 1px solid var(--line); border-radius: 12px; }
+h1 { margin: 0; font-size: 1.75rem; line-height: 1.2; }
 h2 { margin: 2.25rem 0 .75rem; font-size: 1.125rem; }
 p { margin: .25rem 0; }
 code { font: .9em ui-monospace, monospace; }
@@ -84,6 +98,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .projects a { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding: .75rem 1rem; color: var(--link); text-decoration: none; }
 .projects a:hover strong { text-decoration: underline; }
 .projects a:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+.badge { margin-left: .4rem; padding: .1rem .5rem; border: 1px solid var(--line); border-radius: 4px; color: var(--text); font-size: .8rem; white-space: nowrap; }
 .extensions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .extensions li { padding: .1rem .55rem; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); font: .85rem/1.6 ui-monospace, monospace; }
 @media (max-width: 32rem) { dl div { grid-template-columns: 1fr; gap: 0; } }
@@ -91,8 +106,13 @@ ul { margin: 0; padding: 0; list-style: none; }
 </head>
 <body>
 <main>
-    <h1>DanavBox</h1>
-    <p class="muted">Your local development stack</p>
+    <header>
+        <img src="/logo.png" alt="" width="72" height="72">
+        <div>
+            <h1>DanavBox</h1>
+            <p class="muted">Your local development stack</p>
+        </div>
+    </header>
 
     <dl class="panel">
         <div><dt>PHP</dt><dd><?= e(PHP_VERSION) ?></dd></div>
@@ -123,7 +143,7 @@ ul { margin: 0; padding: 0; list-style: none; }
     <ul class="panel projects">
 <?php foreach ($projects as $project): ?>
 <?php $address = $project . $suffix . $port; ?>
-        <li><a href="<?= e("$scheme://$address/") ?>"><strong><?= e($project) ?></strong><span class="muted"><?= e($address) ?></span></a></li>
+        <li><a href="<?= e("$scheme://$address/") ?>"><span><strong><?= e($project) ?></strong> <span class="badge">PHP <?= e(projectPhp($project)) ?></span></span><span class="muted"><?= e($address) ?></span></a></li>
 <?php endforeach ?>
     </ul>
     <p class="muted">To add one, create <code>www/&lt;name&gt;/htdocs</code> and use a lower-case name.</p>
