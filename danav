@@ -1863,6 +1863,9 @@ cmd_panel_state() {
             dozzle) printf 'link\tdozzle\thttp://127.0.0.1:%s\n' "$(setting DANAV_DOZZLE_PORT 8888)" ;;
         esac
     done
+    for name in $(shares); do
+        printf 'share\t%s\t%s\n' "$name" "$(share_url "$name" || true)"
+    done
     # Without DanavBox's DNS, only .localhost is sure to work in a browser.
     if [[ $dns -eq 1 ]]; then host_suffix=$SUFFIX; fi
     local active
