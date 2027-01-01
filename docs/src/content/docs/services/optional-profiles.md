@@ -17,6 +17,7 @@ description: Add Mailpit, Redis, Adminer, Dozzle, S3 storage, search, PostgreSQL
 | `dns` | dnsmasq for [wildcard DNS](/DanavBox/features/wildcard-dns/) | `danav_dns` |
 | `php83` | PHP 8.3 | `danav_php83` |
 | `php82` | PHP 8.2 | `danav_php82` |
+| `php81` | PHP 8.1 | `danav_php81` |
 | `php74` | PHP 7.4 | `danav_php74` |
 
 [PHP versions](/DanavBox/features/multi-php/) that your projects use start by themselves.

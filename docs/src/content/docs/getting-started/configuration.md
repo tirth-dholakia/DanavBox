@@ -48,7 +48,7 @@ See [Local HTTPS](/DanavBox/features/local-https/).
 |---|---|---|
 | `DANAV_UID` | `1000` | User ID that PHP, Composer and Node.js run as. Filled in with yours when `.env` is created. |
 | `DANAV_GID` | `1000` | Group ID, filled in the same way. |
-| `DANAV_DEFAULT_PHP_VERSION` | `8.4` | Version for projects without a `.php-version` file: `8.4`, `8.3`, `8.2` or `7.4`. |
+| `DANAV_DEFAULT_PHP_VERSION` | `8.4` | Version for projects without a `.php-version` file: `8.4`, `8.3`, `8.2`, `8.1` or `7.4`. |
 | `DANAV_NODE_VERSION` | `lts` | Default Node.js version in the PHP containers: `lts`, or a number such as `22`. [Projects can choose their own](/DanavBox/features/frontend-tooling/). |
 
 Changing `DANAV_UID`, `DANAV_GID` or `DANAV_NODE_VERSION` builds new PHP images at the next start.
@@ -89,7 +89,7 @@ The PostgreSQL user, password and database are only applied when `data/postgres`
 
 | Variable | Default | What it does |
 |---|---|---|
-| `COMPOSE_PROFILES` | empty | [Optional services](/DanavBox/services/optional-profiles/) to start every time, separated by commas: `mail`, `cache`, `tools`, `logs`, `dns`, `storage`, `search`, `postgres`, `php83`, `php82`, `php74`. |
+| `COMPOSE_PROFILES` | empty | [Optional services](/DanavBox/services/optional-profiles/) to start every time, separated by commas: `mail`, `cache`, `tools`, `logs`, `dns`, `storage`, `search`, `postgres`, `php83`, `php82`, `php81`, `php74`. |
 
 For example:
 

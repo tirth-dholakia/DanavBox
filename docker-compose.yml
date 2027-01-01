@@ -2,7 +2,7 @@ name: danavbox
 
 # Shared by every PHP version. The image tags below contain every build setting,
 # so changing one in .env triggers a build. After changing the Dockerfile, raise
-# "r5" in all four tags, so that everyone gets new images with their next `up`.
+# "r5" in all five tags, so that everyone gets new images with their next `up`.
 x-php-args: &php-args
   DANAV_NODE_VERSION: ${DANAV_NODE_VERSION:-lts}
   DANAV_UID: ${DANAV_UID:-1000}
@@ -127,6 +127,22 @@ services:
       - *fnm
       - ./data/xdebug/php82.ini:/usr/local/etc/php/conf.d/zz-xdebug.ini:ro
     profiles: [php82]
+
+  php81:
+    <<: *php
+    build:
+      context: ./config/php
+      args:
+        <<: *php-args
+        DANAV_PHP_VERSION: "8.1"
+    image: danavbox/php:8.1-r5-node-${DANAV_NODE_VERSION:-lts}-${DANAV_UID:-1000}-${DANAV_GID:-1000}
+    container_name: danav_php81
+    volumes:
+      - *php-ini
+      - *www
+      - *fnm
+      - ./data/xdebug/php81.ini:/usr/local/etc/php/conf.d/zz-xdebug.ini:ro
+    profiles: [php81]
 
   php74:
     <<: *php

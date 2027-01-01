@@ -10,7 +10,7 @@ DNS_CONF="$DANAV_ROOT/config/dnsmasq/dnsmasq.conf"
 ALIASES="$DANAV_ROOT/data/compose.aliases.yml"
 PROXIES="$DANAV_ROOT/config/nginx/proxies"
 XDEBUG="$DANAV_ROOT/data/xdebug"
-PHP_VERSIONS=(8.4 8.3 8.2 7.4)
+PHP_VERSIONS=(8.4 8.3 8.2 8.1 7.4)
 
 # How to write the command in hints: "danav" when run through the installed link.
 DANAV=./danav
@@ -34,7 +34,7 @@ Usage: ${DANAV} <command> [arguments]
 
   up [profiles...]    Start the core stack, plus any of: mail cache tools
                       logs dns storage search postgres mariadb10 mysql8
-                      memcached mongo php83 php82 php74
+                      memcached mongo php83 php82 php81 php74
                       (versions your projects use start anyway).
                       For example: ${DANAV} up logs
   down                Stop and remove the containers (your data is kept)
@@ -54,7 +54,7 @@ Usage: ${DANAV} <command> [arguments]
                       the images you have; --rebuild also rebuilds PHP's
 
   ssl                 Create the HTTPS certificate and show how to trust it
-  logs [service]      Follow logs (nginx php84 php83 php82 php74 mysql mailpit
+  logs [service]      Follow logs (nginx php84 php83 php82 php81 php74 mysql mailpit
                       redis memcached mongo adminer dozzle dns rustfs meilisearch
                       postgres)
 
@@ -69,7 +69,7 @@ Usage: ${DANAV} <command> [arguments]
   pg shell [name]     Open the PostgreSQL prompt (after: ${DANAV} up postgres)
 
   php-use <project> <version>
-                      Set a project's PHP version: 8.4 8.3 8.2 7.4
+                      Set a project's PHP version: 8.4 8.3 8.2 8.1 7.4
   php-sync            Apply .php-version files you edited yourself
 
   proxy <command>     Give a Node.js, Python or other development server its own
@@ -797,7 +797,7 @@ ${BOLD}Create a project${RESET}
   ${DANAV} new <project> [options]
 
   --type=php|laravel|wordpress  What to create (default: php; also: plain, wp)
-  --php=<version>               8.4 8.3 8.2 7.4 (default: DANAV_DEFAULT_PHP_VERSION)
+  --php=<version>               8.4 8.3 8.2 8.1 7.4 (default: DANAV_DEFAULT_PHP_VERSION)
   --db[=<name>]                 Create a database. Laravel and WordPress always get
                                 one, named after the project (my-app -> my_app)
   --no-db                       Do not create or configure a database
@@ -1179,7 +1179,7 @@ doctor_containers() {
             logs) optional+=(dozzle) ;;
             storage) optional+=(rustfs) ;;
             search) optional+=(meilisearch) ;;
-            dns | postgres | mariadb10 | mysql8 | memcached | mongo | php83 | php82 | php74) optional+=("$profile") ;;
+            dns | postgres | mariadb10 | mysql8 | memcached | mongo | php83 | php82 | php81 | php74) optional+=("$profile") ;;
             *) report FAIL "COMPOSE_PROFILES has an unknown profile: $profile" \
                 "Remove it from $ENV_FILE" ;;
         esac
@@ -1672,7 +1672,7 @@ cmd_update() {
 
     images=$(service_images)
     # One at a time, because each build needs a lot of memory.
-    for service in php84 php83 php82 php74 dns; do
+    for service in php84 php83 php82 php81 php74 dns; do
         [[ $service == php84 || " ${profiles[*]} " == *" $service "* ]] || continue
         if [[ $rebuild -eq 1 && $service == php* ]]; then
             info "Rebuilding $service"
@@ -1749,8 +1749,8 @@ cmd_up() {
         case $profile in
             php84) ;; # always on
             dns) want_dns=1 flags+=(--profile dns) ;;
-            mail | cache | tools | logs | storage | search | postgres | mariadb10 | mysql8 | memcached | mongo | php83 | php82 | php74) flags+=(--profile "$profile") ;;
-            *) die "Unknown profile '$profile'. Choose from: mail cache tools logs dns storage search postgres mariadb10 mysql8 memcached mongo php83 php82 php74" ;;
+            mail | cache | tools | logs | storage | search | postgres | mariadb10 | mysql8 | memcached | mongo | php83 | php82 | php81 | php74) flags+=(--profile "$profile") ;;
+            *) die "Unknown profile '$profile'. Choose from: mail cache tools logs dns storage search postgres mariadb10 mysql8 memcached mongo php83 php82 php81 php74" ;;
         esac
     done
     if [[ $want_dns -eq 1 ]]; then prepare_dns; fi
@@ -1785,7 +1785,7 @@ running_profiles() {
             dozzle) echo logs ;;
             rustfs) echo storage ;;
             meilisearch) echo search ;;
-            postgres | dns | mariadb10 | mysql8 | memcached | mongo | php83 | php82 | php74) echo "$service" ;;
+            postgres | dns | mariadb10 | mysql8 | memcached | mongo | php83 | php82 | php81 | php74) echo "$service" ;;
         esac
     done
 }
@@ -2371,8 +2371,8 @@ complete_words() { # <words after danav...>
         return
     fi
     case $command in
-        up) printf '%s\n' mail cache tools logs dns storage search postgres mariadb10 mysql8 memcached mongo php83 php82 php74 ;;
-        logs) printf '%s\n' nginx php84 php83 php82 php74 mysql mariadb10 mysql8 mailpit redis memcached mongo adminer dozzle dns \
+        up) printf '%s\n' mail cache tools logs dns storage search postgres mariadb10 mysql8 memcached mongo php83 php82 php81 php74 ;;
+        logs) printf '%s\n' nginx php84 php83 php82 php81 php74 mysql mariadb10 mysql8 mailpit redis memcached mongo adminer dozzle dns \
             rustfs meilisearch postgres ;;
         new)
             if [[ $last == -* ]]; then

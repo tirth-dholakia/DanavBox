@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Builds every DanavBox PHP version: 7.4, 8.2, 8.3 and 8.4.
+# Builds every DanavBox PHP version: 7.4, 8.1, 8.2, 8.3 and 8.4.
 ARG DANAV_PHP_VERSION=8.4
 ARG DANAV_NODE_VERSION=lts
 
@@ -29,8 +29,14 @@ RUN apt-get update \
 # flags, and the newest redis release that still supports each version.
 # mysqli is included because WordPress needs it.
 COPY --from=installer /usr/bin/install-php-extensions /usr/local/bin/
-RUN install-php-extensions \
-        bcmath exif gd intl mbstring memcached mongodb mysqli opcache pcntl pdo_mysql pdo_pgsql redis zip
+# The newest mongodb releases have dropped 7.4 and 8.1, so those two get the last that fits.
+RUN case "$PHP_VERSION" in \
+        7.4.*) mongodb=mongodb-1.20.1 ;; \
+        8.1.*) mongodb=mongodb-2.5.11 ;; \
+        *) mongodb=mongodb ;; \
+    esac \
+    && install-php-extensions \
+        bcmath exif gd intl mbstring memcached "$mongodb" mysqli opcache pcntl pdo_mysql pdo_pgsql redis zip
 
 COPY --from=composer /usr/bin/composer /usr/local/bin/composer
 

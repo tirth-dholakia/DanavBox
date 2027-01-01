@@ -1,9 +1,9 @@
 ---
 title: PHP versions
-description: Run PHP 8.4, 8.3, 8.2 and 7.4 side by side, and choose one for each project.
+description: Run PHP 8.4, 8.3, 8.2, 8.1 and 7.4 side by side, and choose one for each project.
 ---
 
-PHP 8.4 always runs. PHP 8.3, 8.2 and 7.4 can run next to it, and each project uses its own.
+PHP 8.4 always runs. PHP 8.3, 8.2, 8.1 and 7.4 can run next to it, and each project uses its own.
 
 ## Set a project's version
 
@@ -18,7 +18,7 @@ The first use of a version builds its image, which can take 10 minutes or more.
 You can also choose one when you create a project: `danav new myapp --php=8.2`.
 
 :::caution
-PHP 7.4 no longer gets security fixes. Use it only for old projects on your own PC.
+PHP 8.1 and 7.4 no longer get security fixes. Use them only for old projects on your own PC.
 :::
 
 ## The `.php-version` file
@@ -60,7 +60,7 @@ danav up php74
 To add something, edit `config/php/Dockerfile`, build each version you use, and restart. Run this from the DanavBox folder:
 
 ```bash
-docker compose build php84    # or php83, php82, php74
+docker compose build php84    # or php83, php82, php81, php74
 ./danav restart
 ```
 

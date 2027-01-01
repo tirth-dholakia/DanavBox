@@ -21,7 +21,7 @@ danav up [profiles...]
 
 Starts nginx, PHP 8.4 and MariaDB, plus:
 
-- the profiles you name: `mail`, `cache`, `tools`, `logs`, `dns`, `storage`, `search`, `postgres`, `php83`, `php82`, `php74`
+- the profiles you name: `mail`, `cache`, `tools`, `logs`, `dns`, `storage`, `search`, `postgres`, `php83`, `php82`, `php81`, `php74`
 - those in `COMPOSE_PROFILES` in `.env`
 - every PHP version your projects use
 
@@ -59,7 +59,7 @@ danav logs [service]
 
 Shows the last 100 lines and follows new ones. Press Ctrl+C to stop. Without a service, it shows all of them.
 
-Services: `nginx`, `php84`, `php83`, `php82`, `php74`, `mysql`, `mailpit`, `redis`, `adminer`, `dozzle`, `dns`, `rustfs`, `meilisearch`, `postgres`.
+Services: `nginx`, `php84`, `php83`, `php82`, `php81`, `php74`, `mysql`, `mailpit`, `redis`, `adminer`, `dozzle`, `dns`, `rustfs`, `meilisearch`, `postgres`.
 
 ### `doctor`
 
@@ -100,7 +100,7 @@ Creates a project in `www/<project>`. DanavBox must be running.
 | Option | What it does |
 |---|---|
 | `--type=<type>` | `php` (default), `laravel` or `wordpress`. `plain` and `wp` also work. |
-| `--php=<version>` | `8.4`, `8.3`, `8.2` or `7.4`. Default: `DANAV_DEFAULT_PHP_VERSION` |
+| `--php=<version>` | `8.4`, `8.3`, `8.2`, `8.1` or `7.4`. Default: `DANAV_DEFAULT_PHP_VERSION` |
 | `--db`, `--db=<name>` | Create a database. Laravel and WordPress always get one, named after the project. |
 | `--no-db` | Do not create or configure a database. |
 | `--force` | Replace an existing project. The old folder is moved to `data/replaced`. |
@@ -127,7 +127,7 @@ If the project's folder is a link, only the link is deleted. The `demo` project 
 danav php-use <project> <version>
 ```
 
-Sets a project's PHP version: `8.4`, `8.3`, `8.2` or `7.4`. See [PHP versions](/DanavBox/features/multi-php/).
+Sets a project's PHP version: `8.4`, `8.3`, `8.2`, `8.1` or `7.4`. See [PHP versions](/DanavBox/features/multi-php/).
 
 ### `php-sync`
 

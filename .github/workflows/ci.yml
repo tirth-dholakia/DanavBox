@@ -42,7 +42,7 @@ jobs:
       - name: Check every optional profile
         run: >-
           docker compose
-          --profile php83 --profile php82 --profile php74
+          --profile php83 --profile php82 --profile php81 --profile php74
           --profile dns --profile mail --profile cache --profile tools --profile logs
           --profile storage --profile search --profile postgres
           --profile mariadb10 --profile mysql8 --profile memcached --profile mongo
