@@ -1,6 +1,6 @@
 ---
 title: Control panel
-description: Start services, change PHP versions and run doctor from a web page.
+description: Manage services, projects, databases and logs from a web page.
 ---
 
 ```bash
@@ -13,6 +13,9 @@ From the page you can:
 
 - start and stop optional services
 - on the **Projects** page, see each project's type, folder and address, change its PHP version, and create a new PHP, Laravel or WordPress project
+- turn Xdebug on or off for each running PHP version
+- on the **Databases** page, list and create databases, export one, or back up all of them into `data/backups`
+- on the **Logs** page, watch the last 200 lines of a running service's log
 - run `doctor`, restart or stop DanavBox
 - read the output of each command
 

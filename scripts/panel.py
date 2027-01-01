@@ -11,8 +11,10 @@ import secrets
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = Path(__file__).with_name("panel.html")
@@ -21,9 +23,16 @@ PROFILES = (
     "memcached mongo php83 php82 php81 php74"
 ).split()
 OUTPUT_LIMIT = 200_000
+DB_SERVERS = ("mysql", "mariadb10", "mysql8")
+LOG_SERVICES = (
+    "nginx php84 php83 php82 php81 php74 mysql mariadb10 mysql8 postgres mongo redis memcached "
+    "mailpit adminer dozzle dns rustfs meilisearch"
+).split()
 TYPES = ("php", "laravel", "wordpress")
 # The same rule as "danav new". A name can never start with "-", so it is never an option.
 PROJECT_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+# The same rule as "danav db". It cannot start with "-" either.
+DATABASE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,63}")
 TOKEN = secrets.token_urlsafe(32)
 
 
@@ -48,15 +57,36 @@ def danav(*args):
     return [str(ROOT / "danav"), *args]
 
 
-def read_state():
+def output_of(*args, stderr=subprocess.PIPE):
     done = subprocess.run(
-        danav("__panel-state"), capture_output=True, text=True, timeout=60,
-        stdin=subprocess.DEVNULL,
+        danav(*args), stdout=subprocess.PIPE, stderr=stderr, text=True, errors="replace",
+        timeout=60, stdin=subprocess.DEVNULL,
     )
     if done.returncode != 0:
-        raise RuntimeError(done.stderr.strip() or "Could not read the state.")
-    state = {"running": [], "projects": [], "php": [], "links": {}}
-    for line in done.stdout.splitlines():
+        raise RuntimeError((done.stderr or done.stdout).strip() or "Could not run danav.")
+    return done.stdout
+
+
+def read_logs(service):
+    if service not in LOG_SERVICES:
+        raise ValueError("Unknown service.")
+    # "danav logs" follows; the later --follow=false turns that off.
+    # A container's error messages arrive on stderr, so both are read.
+    text = output_of("logs", "--follow=false", "--tail=200", "--no-color", service, stderr=subprocess.STDOUT)
+    return {"output": text[-OUTPUT_LIMIT:]}
+
+
+def read_databases():
+    running = read_state()["running"]
+    return {"servers": [
+        {"name": server, "databases": output_of("db", "list", f"--server={server}").split()}
+        for server in DB_SERVERS if server in running
+    ]}
+
+
+def read_state():
+    state = {"running": [], "projects": [], "php": [], "links": {}, "xdebug": {}}
+    for line in output_of("__panel-state").splitlines():
         kind, *fields = line.split("\t")
         if kind == "running":
             state["running"].append(fields[0])
@@ -64,6 +94,8 @@ def read_state():
             state["projects"].append(dict(zip(("name", "php", "url", "type"), fields)))
         elif kind == "php":
             state["php"].append(fields[0])
+        elif kind == "xdebug":
+            state["xdebug"][fields[0]] = fields[1]
         elif kind == "link":
             state["links"][fields[0]] = fields[1]
     return state
@@ -86,6 +118,19 @@ def command_for(request):
             # Never --force: the panel does not replace an existing project.
             return danav("new", target, f"--type={kind}", f"--php={version}",
                          "--db" if database else "--no-db")
+    if action == "xdebug" and request.get("value") in ("on", "off"):
+        if target in read_state()["xdebug"]:
+            return danav("xdebug", request["value"], target)
+    if action == "db-backup-all":
+        return danav("db", "backup-all")
+    if action in ("db-create", "db-export"):
+        server = request.get("server")
+        if server in DB_SERVERS and isinstance(target, str) and DATABASE_NAME.fullmatch(target):
+            if action == "db-create":
+                return danav("db", "create", target, f"--server={server}")
+            (ROOT / "data" / "backups").mkdir(parents=True, exist_ok=True)
+            file = f"data/backups/{server}-{target}-{time.strftime('%Y%m%d-%H%M%S')}.sql.gz"
+            return danav("db", "export", target, file, f"--server={server}")
     if action == "php-use":
         state = read_state()
         version = request.get("version")
@@ -184,7 +229,23 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def read(self, get):
+        """Replies with what get() returns, or with why it failed."""
+        try:
+            self.reply(200, get())
+        except ValueError as error:
+            self.reply(400, {"error": str(error)})
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+            self.reply(500, {"error": str(error)})
+
     def do_GET(self):
+        url = urlsplit(self.path)
+        readers = {
+            "/api/state": lambda: {**read_state(), "outdated": outdated()},
+            "/api/job": JOB.snapshot,
+            "/api/databases": read_databases,
+            "/api/logs": lambda: read_logs(parse_qs(url.query).get("service", [""])[0]),
+        }
         if self.path == "/":
             if self.refused(needs_token=False):
                 return
@@ -194,16 +255,9 @@ class Handler(BaseHTTPRequestHandler):
                       "connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
             self.reply(200, page.encode(), "text/html; charset=utf-8",
                        [("Content-Security-Policy", policy)])
-        elif self.path in ("/api/state", "/api/job"):
-            if self.refused():
-                return
-            if self.path == "/api/job":
-                self.reply(200, JOB.snapshot())
-                return
-            try:
-                self.reply(200, {**read_state(), "outdated": outdated()})
-            except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
-                self.reply(500, {"error": str(error)})
+        elif url.path in readers:
+            if not self.refused():
+                self.read(readers[url.path])
         else:
             self.reply(404, {"error": "Not found."})
 
