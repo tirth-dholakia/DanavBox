@@ -33,7 +33,8 @@ ${BOLD}DanavBox${RESET} - local web development stack
 Usage: ${DANAV} <command> [arguments]
 
   up [profiles...]    Start the core stack, plus any of: mail cache tools
-                      logs dns storage search postgres php83 php82 php74
+                      logs dns storage search postgres mariadb10 mysql8
+                      php83 php82 php74
                       (versions your projects use start anyway).
                       For example: ${DANAV} up logs
   down                Stop and remove the containers (your data is kept)
@@ -117,7 +118,7 @@ prepare() {
         info "Created .env from .env.example"
     fi
     # Created here so Docker does not create them as root.
-    mkdir -p "$DANAV_ROOT"/data/{mysql,rustfs,meilisearch,postgres,fnm} "$CERTS" "$XDEBUG"
+    mkdir -p "$DANAV_ROOT"/data/{mysql,mariadb10,mysql8,rustfs,meilisearch,postgres,fnm} "$CERTS" "$XDEBUG"
     local version
     for version in "${PHP_VERSIONS[@]}"; do
         [[ -f $XDEBUG/$(php_service "$version").ini ]] || write_xdebug "$version" off
@@ -1131,7 +1132,7 @@ doctor_containers() {
             logs) optional+=(dozzle) ;;
             storage) optional+=(rustfs) ;;
             search) optional+=(meilisearch) ;;
-            dns | postgres | php83 | php82 | php74) optional+=("$profile") ;;
+            dns | postgres | mariadb10 | mysql8 | php83 | php82 | php74) optional+=("$profile") ;;
             *) report FAIL "COMPOSE_PROFILES has an unknown profile: $profile" \
                 "Remove it from $ENV_FILE" ;;
         esac
@@ -1666,8 +1667,8 @@ cmd_up() {
         case $profile in
             php84) ;; # always on
             dns) want_dns=1 flags+=(--profile dns) ;;
-            mail | cache | tools | logs | storage | search | postgres | php83 | php82 | php74) flags+=(--profile "$profile") ;;
-            *) die "Unknown profile '$profile'. Choose from: mail cache tools logs dns storage search postgres php83 php82 php74" ;;
+            mail | cache | tools | logs | storage | search | postgres | mariadb10 | mysql8 | php83 | php82 | php74) flags+=(--profile "$profile") ;;
+            *) die "Unknown profile '$profile'. Choose from: mail cache tools logs dns storage search postgres mariadb10 mysql8 php83 php82 php74" ;;
         esac
     done
     if [[ $want_dns -eq 1 ]]; then prepare_dns; fi
@@ -1702,7 +1703,7 @@ running_profiles() {
             dozzle) echo logs ;;
             rustfs) echo storage ;;
             meilisearch) echo search ;;
-            postgres | dns | php83 | php82 | php74) echo "$service" ;;
+            postgres | dns | mariadb10 | mysql8 | php83 | php82 | php74) echo "$service" ;;
         esac
     done
 }
@@ -2288,8 +2289,8 @@ complete_words() { # <words after danav...>
         return
     fi
     case $command in
-        up) printf '%s\n' mail cache tools logs dns storage search postgres php83 php82 php74 ;;
-        logs) printf '%s\n' nginx php84 php83 php82 php74 mysql mailpit redis adminer dozzle dns \
+        up) printf '%s\n' mail cache tools logs dns storage search postgres mariadb10 mysql8 php83 php82 php74 ;;
+        logs) printf '%s\n' nginx php84 php83 php82 php74 mysql mariadb10 mysql8 mailpit redis adminer dozzle dns \
             rustfs meilisearch postgres ;;
         new)
             if [[ $last == -* ]]; then

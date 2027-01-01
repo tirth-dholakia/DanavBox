@@ -388,6 +388,21 @@ DB_PASSWORD=postgres
 
 `./danav pg shell [name]` opens the PostgreSQL prompt. `./danav db` is for MariaDB only.
 
+## Database versions (MariaDB 10.11, MySQL 8.0)
+
+The main `mysql` service (MariaDB 11 by default, set with `DANAV_DB_IMAGE`) serves every project. Two
+extra servers are available for projects that need another version. They stay off until you start them:
+
+```bash
+./danav up mariadb10     # MariaDB 10.11, host name mariadb10
+./danav up mysql8        # MySQL 8.0, host name mysql8
+```
+
+Each has its own data folder (`data/mariadb10`, `data/mysql8`), and the root password is
+`DANAV_DB_ROOT_PASSWORD` from `.env`. To use one in a project, set its `DB_HOST` in the project's `.env`
+to the host name above, for example `DB_HOST=mariadb10`. The `./danav db` commands still work only with
+the main `mysql` server.
+
 ## Database Management (`./danav db`)
 
 | Command | What it does |

@@ -167,6 +167,57 @@ services:
       start_period: 90s
       start_interval: 2s
 
+  # Extra database servers, one per version. Each has its own data folder and
+  # stays off until you start it (./danav up mariadb10). A project picks one by
+  # setting DB_HOST in its .env to the service name, for example mariadb10.
+  mariadb10:
+    image: mariadb:10.11
+    container_name: danav_mariadb10
+    profiles: [mariadb10]
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DANAV_DB_ROOT_PASSWORD:-danav}
+    volumes:
+      - ./data/mariadb10:/var/lib/mysql
+    networks:
+      - danav_net
+    healthcheck:
+      # MariaDB images ship mariadb-admin, MySQL images ship mysqladmin.
+      test:
+        - CMD-SHELL
+        - >-
+          $$(command -v mariadb-admin || command -v mysqladmin)
+          ping -h 127.0.0.1 -uroot -p"$$MYSQL_ROOT_PASSWORD" --silent
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+      start_interval: 2s
+
+  mysql8:
+    image: mysql:8.0
+    container_name: danav_mysql8
+    profiles: [mysql8]
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DANAV_DB_ROOT_PASSWORD:-danav}
+    volumes:
+      - ./data/mysql8:/var/lib/mysql
+    networks:
+      - danav_net
+    healthcheck:
+      # MariaDB images ship mariadb-admin, MySQL images ship mysqladmin.
+      test:
+        - CMD-SHELL
+        - >-
+          $$(command -v mariadb-admin || command -v mysqladmin)
+          ping -h 127.0.0.1 -uroot -p"$$MYSQL_ROOT_PASSWORD" --silent
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+      start_interval: 2s
+
   dns:
     build: ./config/dnsmasq
     image: danavbox/dns
