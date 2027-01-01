@@ -49,6 +49,26 @@ a { color: var(--link); }
 .off, .muted { color: var(--muted); }
 .bad { color: var(--bad); }
 @media (max-width: 44rem) { .side { position: static; } }
+/* The terminal stays dark in both themes, as terminal windows do. */
+.terminal { color-scheme: dark; background: #0f1419; color: #d6deeb; border: 1px solid #2b323d; border-radius: 10px; overflow: hidden; }
+.titlebar { display: flex; align-items: center; gap: .6rem; padding: .5rem .8rem; background: #1f252e; font: .8rem/1.4 ui-monospace, monospace; }
+.titlebar h2 { flex: 1; margin: 0; font: inherit; color: #a0a9b8; text-align: center; }
+.titlebar #status { min-width: 3.5rem; text-align: right; }
+.titlebar .muted { color: #a0a9b8; }
+.terminal .on { color: #6fd396; }
+.terminal .bad { color: #ff9b92; }
+.dots { display: flex; gap: .35rem; min-width: 3.5rem; }
+.dots i { width: .7rem; height: .7rem; border-radius: 50%; background: #ff5f57; }
+.dots i:nth-child(2) { background: #febc2e; }
+.dots i:nth-child(3) { background: #28c840; }
+.terminal pre { min-height: 14rem; max-height: 28rem; padding: .8rem 1rem; }
+.terminal pre:focus-visible { outline: 2px solid #7db8f5; outline-offset: -2px; }
+.command { color: #fff; font-weight: 700; }
+.step { color: #6fd396; }
+.warn { color: #febc2e; }
+.cursor { display: inline-block; width: .55em; height: 1.1em; vertical-align: text-bottom; background: #d6deeb; animation: blink 1.1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .cursor { animation: none; } }
 pre { margin: 0; max-height: 22rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: .82rem/1.5 ui-monospace, monospace; }
 </style>
 </head>
@@ -94,9 +114,13 @@ pre { margin: 0; max-height: 22rem; overflow: auto; white-space: pre-wrap; overf
             </section>
         </div>
         <div class="side">
-            <section class="card">
-                <h2>Output <span id="status" class="muted" aria-live="polite"></span></h2>
-                <pre id="output" tabindex="0">Nothing has run yet.</pre>
+            <section class="terminal" aria-label="Command output">
+                <div class="titlebar">
+                    <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <h2>danav</h2>
+                    <span id="status" aria-live="polite"></span>
+                </div>
+                <pre id="output" tabindex="0">$ <span class="cursor"></span></pre>
             </section>
         </div>
     </div>
@@ -222,12 +246,25 @@ function button(text, label, request, confirmText) {
     return node;
 }
 
+// Colours the lines that danav marks. Text is only ever added as text, never as HTML.
+function terminalLine(line) {
+    let kind = "";
+    if (/^(==>|\s*\[PASS\])/.test(line)) kind = "step";
+    else if (/^(Warning:|\s*\[WARN\])/.test(line)) kind = "warn";
+    else if (/^(Error:|\s*\[FAIL\])/.test(line)) kind = "bad";
+    return element("span", `${line}\n`, kind);
+}
+
 function show(job) {
     busy = job.running;
     if (!job.command) return;
     const output = $("output");
     const atEnd = output.scrollTop + output.clientHeight >= output.scrollHeight - 4;
-    output.textContent = `$ ${job.command}\n${job.output}`;
+    const lines = job.output.replace(/\n$/, "");
+    output.replaceChildren(element("span", `$ ${job.command}\n`, "command"),
+        ...(lines ? lines.split("\n").map(terminalLine) : []));
+    // A new prompt once the command has ended, and just the cursor while it runs.
+    output.append(job.running ? "" : "$ ", element("span", undefined, "cursor"));
     if (atEnd) output.scrollTop = output.scrollHeight;
     $("status").textContent = job.running ? "Running" : job.code === 0 ? "Done" : "Failed";
     $("status").className = job.running ? "muted" : job.code === 0 ? "on" : "bad";
