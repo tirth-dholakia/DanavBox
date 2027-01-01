@@ -12,7 +12,7 @@ Open the address it prints in your browser. Press Ctrl+C in the terminal to clos
 From the page you can:
 
 - start and stop optional services
-- change a project's PHP version
+- on the **Projects** page, see each project's type, folder and address, change its PHP version, and create a new PHP, Laravel or WordPress project
 - run `doctor`, restart or stop DanavBox
 - read the output of each command
 
