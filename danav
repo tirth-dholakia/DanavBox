@@ -33,7 +33,8 @@ ${BOLD}DanavBox${RESET} - local web development stack
 Usage: ${DANAV} <command> [arguments]
 
   up [profiles...]    Start the core stack, plus any of: mail cache tools
-                      logs dns storage search postgres php83 php82 php74
+                      logs dns storage search postgres mariadb10 mysql8
+                      php83 php82 php74
                       (versions your projects use start anyway).
                       For example: ${DANAV} up logs
   down                Stop and remove the containers (your data is kept)
@@ -117,7 +118,7 @@ prepare() {
         info "Created .env from .env.example"
     fi
     # Created here so Docker does not create them as root.
-    mkdir -p "$DANAV_ROOT"/data/{mysql,rustfs,meilisearch,postgres,fnm} "$CERTS" "$XDEBUG"
+    mkdir -p "$DANAV_ROOT"/data/{mysql,mariadb10,mysql8,rustfs,meilisearch,postgres,fnm} "$CERTS" "$XDEBUG"
     local version
     for version in "${PHP_VERSIONS[@]}"; do
         [[ -f $XDEBUG/$(php_service "$version").ini ]] || write_xdebug "$version" off
@@ -436,8 +437,16 @@ ${BOLD}Database commands${RESET}
   ${DANAV} db backup-all [folder]                Save every database, and PostgreSQL's if it
                                                 is running. Default: data/backups/<date>-<time>
   ${DANAV} db gui                                Open Adminer in the browser
+
+Add --server=mariadb10 or --server=mysql8 to use one of the extra servers
+(start it first: ${DANAV} up mariadb10). The default is the main server, mysql.
+backup-all saves every server that is running.
 HELP
 }
+
+# The database server that db_run talks to; "db --server=<name>" changes it.
+DB_SERVER=mysql
+EXTRA_DB_SERVERS=(mariadb10 mysql8)
 
 # db_run <client|dump> <arguments...>
 # The password is read inside the container, where Compose put it from .env, so it
@@ -454,7 +463,7 @@ db_run() {
         shift
         MYSQL_PWD=$MYSQL_ROOT_PASSWORD exec "$tool" --user=root "$@"'
     if [[ $tool == client && -t 0 && -t 1 ]]; then flags=(); fi
-    compose exec "${flags[@]}" mysql sh -c "$script" sh "$tool" "$@"
+    compose exec "${flags[@]}" "$DB_SERVER" sh -c "$script" sh "$tool" "$@"
 }
 
 db_query() { db_run client --batch --skip-column-names --execute="$1" </dev/null; }
@@ -526,7 +535,7 @@ db_create() {
 
 For your project's .env:
 
-  DB_HOST=mysql
+  DB_HOST=$DB_SERVER
   DB_PORT=3306
   DB_DATABASE=$name
   DB_USERNAME=root
@@ -647,7 +656,7 @@ pg_export() { # <name> <file.sql.gz>
 }
 
 db_backup-all() {
-    local stamp folder kind name names file saved=0 bad=() jobs=()
+    local stamp folder kind name names file server active saved=0 bad=() jobs=()
     [[ $# -le 1 && ${1-} != -* ]] || die "Usage: ${DANAV} db backup-all [folder]"
     stamp=$(date +%Y%m%d-%H%M%S)
     folder=${1:-$DANAV_ROOT/data/backups/$stamp}
@@ -656,7 +665,20 @@ db_backup-all() {
     while IFS= read -r name; do
         if [[ -n $name ]]; then jobs+=("mariadb $name"); fi
     done <<<"$names"
-    if grep -qx postgres <<<"$(running)"; then
+    active=$(running)
+    for server in "${EXTRA_DB_SERVERS[@]}"; do
+        if grep -qx "$server" <<<"$active"; then
+            names=$(DB_SERVER=$server; db_names) \
+                || { bad+=("$server: could not list its databases"); continue; }
+            while IFS= read -r name; do
+                if [[ -n $name ]]; then jobs+=("$server $name"); fi
+            done <<<"$names"
+        # The server takes over the folder's ownership when it first starts.
+        elif [[ -d $DANAV_ROOT/data/$server && ! -O $DANAV_ROOT/data/$server ]]; then
+            warn "$server has data but is not running, so it is NOT in this backup. Start it with: ${DANAV} up $server"
+        fi
+    done
+    if grep -qx postgres <<<"$active"; then
         names=$(pg_run psql --dbname=postgres --tuples-only --no-align \
             --command='SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname') \
             || die "Could not list the PostgreSQL databases."
@@ -667,7 +689,7 @@ db_backup-all() {
     elif [[ -d $DANAV_ROOT/data/postgres && ! -O $DANAV_ROOT/data/postgres ]]; then
         warn "PostgreSQL has data but is not running, so it is NOT in this backup. Start it with: ${DANAV} up postgres"
     fi
-    if [[ ${#jobs[@]} -eq 0 ]]; then
+    if [[ ${#jobs[@]} -eq 0 && ${#bad[@]} -eq 0 ]]; then
         info "There are no databases to back up"
         return
     fi
@@ -677,11 +699,11 @@ db_backup-all() {
     for name in "${jobs[@]}"; do
         kind=${name%% *} name=${name#* }
         file="$folder/$kind-$name-$stamp.sql.gz"
-        if [[ $kind == mariadb ]]; then
-            (db_export "$name" "$file") || { bad+=("$kind: $name"); continue; }
-        else
-            (pg_export "$name" "$file") || { bad+=("$kind: $name"); continue; }
-        fi
+        case $kind in
+            postgres) (pg_export "$name" "$file") || { bad+=("$kind: $name"); continue; } ;;
+            mariadb) (db_export "$name" "$file") || { bad+=("$kind: $name"); continue; } ;;
+            *) (DB_SERVER=$kind; db_export "$name" "$file") || { bad+=("$kind: $name"); continue; } ;;
+        esac
         if gzip -t -- "$file" 2>/dev/null; then
             saved=$((saved + 1))
         else
@@ -711,18 +733,34 @@ db_gui() {
     fi
     url="http://localhost:$(setting DANAV_ADMINER_PORT 8080)"
     printf 'Adminer: %s\n' "$url"
-    echo "Log in with server mysql, user root and DANAV_DB_ROOT_PASSWORD from .env."
+    echo "Log in with server $DB_SERVER, user root and DANAV_DB_ROOT_PASSWORD from .env."
     open_browser "$url"
 }
 
 cmd_db() {
-    local action=$1
+    local arg server='' args=()
+    for arg in "$@"; do
+        case $arg in
+            --server=*) server=${arg#*=} ;;
+            *) args+=("$arg") ;;
+        esac
+    done
+    set -- "${args[@]}"
+    local action=${1-}
+    [[ -n $action ]] || { db_usage; return; }
     shift
     case $action in
         list | create | drop | import | export | shell | backup-all | gui) ;;
         *) die "Unknown command 'db $action'. See: ${DANAV} db --help" ;;
     esac
-    grep -qx mysql <<<"$(running)" || die "The database is not running. Start it with: ${DANAV} up"
+    if [[ -n $server ]]; then
+        [[ $action != backup-all ]] || die "backup-all saves every running server, so leave --server off."
+        [[ " mysql ${EXTRA_DB_SERVERS[*]} " == *" $server "* ]] \
+            || die "Unknown database server '$server'. Choose from: mysql ${EXTRA_DB_SERVERS[*]}"
+        DB_SERVER=$server
+    fi
+    grep -qx "$DB_SERVER" <<<"$(running)" \
+        || die "The $DB_SERVER database is not running. Start it with: ${DANAV} up${server:+ $server}"
     if [[ $action == list && $# -gt 0 ]]; then die "Usage: ${DANAV} db list"; fi
     "db_$action" "$@"
 }
@@ -1131,7 +1169,7 @@ doctor_containers() {
             logs) optional+=(dozzle) ;;
             storage) optional+=(rustfs) ;;
             search) optional+=(meilisearch) ;;
-            dns | postgres | php83 | php82 | php74) optional+=("$profile") ;;
+            dns | postgres | mariadb10 | mysql8 | php83 | php82 | php74) optional+=("$profile") ;;
             *) report FAIL "COMPOSE_PROFILES has an unknown profile: $profile" \
                 "Remove it from $ENV_FILE" ;;
         esac
@@ -1666,8 +1704,8 @@ cmd_up() {
         case $profile in
             php84) ;; # always on
             dns) want_dns=1 flags+=(--profile dns) ;;
-            mail | cache | tools | logs | storage | search | postgres | php83 | php82 | php74) flags+=(--profile "$profile") ;;
-            *) die "Unknown profile '$profile'. Choose from: mail cache tools logs dns storage search postgres php83 php82 php74" ;;
+            mail | cache | tools | logs | storage | search | postgres | mariadb10 | mysql8 | php83 | php82 | php74) flags+=(--profile "$profile") ;;
+            *) die "Unknown profile '$profile'. Choose from: mail cache tools logs dns storage search postgres mariadb10 mysql8 php83 php82 php74" ;;
         esac
     done
     if [[ $want_dns -eq 1 ]]; then prepare_dns; fi
@@ -1702,7 +1740,7 @@ running_profiles() {
             dozzle) echo logs ;;
             rustfs) echo storage ;;
             meilisearch) echo search ;;
-            postgres | dns | php83 | php82 | php74) echo "$service" ;;
+            postgres | dns | mariadb10 | mysql8 | php83 | php82 | php74) echo "$service" ;;
         esac
     done
 }
@@ -2288,8 +2326,8 @@ complete_words() { # <words after danav...>
         return
     fi
     case $command in
-        up) printf '%s\n' mail cache tools logs dns storage search postgres php83 php82 php74 ;;
-        logs) printf '%s\n' nginx php84 php83 php82 php74 mysql mailpit redis adminer dozzle dns \
+        up) printf '%s\n' mail cache tools logs dns storage search postgres mariadb10 mysql8 php83 php82 php74 ;;
+        logs) printf '%s\n' nginx php84 php83 php82 php74 mysql mariadb10 mysql8 mailpit redis adminer dozzle dns \
             rustfs meilisearch postgres ;;
         new)
             if [[ $last == -* ]]; then
@@ -2326,6 +2364,7 @@ complete_words() { # <words after danav...>
             fi
             ;;
         db)
+            if [[ $last == --* ]]; then printf '%s\n' --server=mysql --server=mariadb10 --server=mysql8; fi
             case $count:$action in
                 2:*) printf '%s\n' list create drop import export shell backup-all gui ;;
                 3:drop | 3:import | 3:export | 3:shell) complete_databases ;;
