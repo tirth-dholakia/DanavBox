@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DanavBox control panel</title>
+<link rel="icon" href="data:,">
+<style nonce="__NONCE__">
+:root {
+    color-scheme: light dark;
+    --bg: light-dark(#f6f7f9, #14171c);
+    --panel: light-dark(#fff, #1c2027);
+    --line: light-dark(#dde1e7, #313743);
+    --text: light-dark(#1b1f26, #e8ebf0);
+    --muted: light-dark(#586171, #a0a9b8);
+    --link: light-dark(#0b5cad, #7db8f5);
+    --ok: light-dark(#14713a, #6fd396);
+    --bad: light-dark(#b3261e, #ff9b92);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+main { max-width: 62rem; margin: 0 auto; padding: 1.5rem 1.25rem; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+h1 { margin: 0; font-size: 1.4rem; }
+h2 { margin: 0 0 .6rem; font-size: 1rem; }
+.grow { flex: 1; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 1rem; margin: 1rem 0; align-items: start; }
+.side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; position: sticky; top: 1rem; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; }
+ul { margin: 0; padding: 0; list-style: none; }
+li { display: flex; align-items: center; gap: .6rem; padding: .4rem 0; }
+li + li { border-top: 1px solid var(--line); }
+button, select { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: .25rem .8rem; }
+button { cursor: pointer; min-width: 4.5rem; }
+button:disabled, select:disabled { opacity: .5; cursor: default; }
+a { color: var(--link); }
+.on { color: var(--ok); }
+.off, .muted { color: var(--muted); }
+.bad { color: var(--bad); }
+@media (max-width: 44rem) { .side { position: static; } }
+pre { margin: 0; max-height: 22rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: .82rem/1.5 ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<main>
+    <header>
+        <h1>DanavBox</h1>
+        <span id="summary" class="muted" aria-live="polite">Loading</span>
+        <span class="grow"></span>
+        <button data-run="doctor">Run doctor</button>
+        <button data-run="restart" data-confirm="Restart DanavBox? Sites are unavailable for a moment, and shares end.">Restart</button>
+        <button data-run="down" data-confirm="Stop all of DanavBox? Your data is kept.">Stop all</button>
+    </header>
+    <p id="error" class="bad" role="alert"></p>
+    <div class="grid">
+        <section class="card"><h2>Services</h2><ul id="services"></ul></section>
+        <div class="side">
+            <section class="card"><h2>Projects</h2><ul id="projects"></ul></section>
+            <section class="card">
+                <h2>Output <span id="status" class="muted" aria-live="polite"></span></h2>
+                <pre id="output" tabindex="0">Nothing has run yet.</pre>
+            </section>
+        </div>
+    </div>
+</main>
+<script nonce="__NONCE__">
+"use strict";
+// [profile, container, label]
+const SERVICES = [
+    ["mail", "mailpit", "Mailpit (email)"], ["cache", "redis", "Redis"], ["memcached", "memcached", "Memcached"],
+    ["tools", "adminer", "Adminer"], ["logs", "dozzle", "Dozzle (live logs)"], ["dns", "dns", "Wildcard DNS"],
+    ["postgres", "postgres", "PostgreSQL"], ["mongo", "mongo", "MongoDB"], ["mariadb10", "mariadb10", "MariaDB 10.11"],
+    ["mysql8", "mysql8", "MySQL 8.0"], ["storage", "rustfs", "S3 storage"], ["search", "meilisearch", "Meilisearch"],
+    ["php83", "php83", "PHP 8.3"], ["php82", "php82", "PHP 8.2"], ["php81", "php81", "PHP 8.1"], ["php74", "php74", "PHP 7.4"],
+];
+const $ = (id) => document.getElementById(id);
+
+// The token arrives after # so that it is never sent in an address, and stays in this tab.
+if (location.hash.length > 1) {
+    sessionStorage.setItem("danav-token", location.hash.slice(1));
+    history.replaceState(null, "", "/");
+}
+const token = sessionStorage.getItem("danav-token") || "";
+// A new address after the panel restarts only changes the part after #, which does not reload.
+window.addEventListener("hashchange", () => location.reload());
+
+let state = null;
+let busy = false;
+
+async function api(path, body) {
+    const options = { headers: { "X-Danav-Token": token } };
+    if (body) {
+        options.method = "POST";
+        options.headers["Content-Type"] = "application/json";
+        options.body = JSON.stringify(body);
+    }
+    const response = await fetch(path, options);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "The request failed.");
+    return data;
+}
+
+function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+}
+
+function link(text, url) {
+    const node = element("a", text);
+    node.href = url;
+    node.target = "_blank";
+    node.rel = "noopener";
+    return node;
+}
+
+function render() {
+    if (!state) return;
+    const running = new Set(state.running);
+    const up = running.has("nginx");
+    $("summary").textContent = up ? "Running" : "Stopped";
+    $("summary").className = up ? "on" : "off";
+
+    const core = element("li");
+    core.append(element("span", "nginx, PHP 8.4, MariaDB"), element("span", undefined, "grow"));
+    if (up) {
+        core.append(element("span", "On", "on"));
+    } else {
+        core.append(button("Start", "Start DanavBox", { action: "up" }));
+    }
+    const rows = [core];
+    for (const [profile, service, label] of SERVICES) {
+        const on = running.has(service);
+        const row = element("li");
+        row.append(element("span", label), element("span", on ? "On" : "Off", on ? "on" : "off"));
+        if (state.links[service]) row.append(link("Open", state.links[service]));
+        row.append(element("span", undefined, "grow"));
+        const confirm = on && service === "dns"
+            ? "Stop wildcard DNS? Windows will no longer find your .loc addresses." : "";
+        row.append(button(on ? "Stop" : "Start", `${on ? "Stop" : "Start"} ${label}`,
+            { action: on ? "stop" : "up", target: profile }, confirm));
+        rows.push(row);
+    }
+    $("services").replaceChildren(...rows);
+
+    $("projects").replaceChildren(...state.projects.map((project) => {
+        const row = element("li");
+        const select = element("select");
+        select.setAttribute("aria-label", `PHP version for ${project.name}`);
+        for (const version of state.php) select.append(new Option(`PHP ${version}`, version));
+        select.value = project.php;
+        select.disabled = busy;
+        select.addEventListener("change", () =>
+            run({ action: "php-use", target: project.name, version: select.value }));
+        row.append(link(project.name, project.url), element("span", undefined, "grow"), select);
+        return row;
+    }));
+    for (const node of document.querySelectorAll("header button")) node.disabled = busy;
+}
+
+function button(text, label, request, confirmText) {
+    const node = element("button", text);
+    node.setAttribute("aria-label", label);
+    node.disabled = busy;
+    node.addEventListener("click", () => {
+        if (!confirmText || window.confirm(confirmText)) run(request);
+    });
+    return node;
+}
+
+function show(job) {
+    busy = job.running;
+    if (!job.command) return;
+    const output = $("output");
+    const atEnd = output.scrollTop + output.clientHeight >= output.scrollHeight - 4;
+    output.textContent = `$ ${job.command}\n${job.output}`;
+    if (atEnd) output.scrollTop = output.scrollHeight;
+    $("status").textContent = job.running ? "Running" : job.code === 0 ? "Done" : "Failed";
+    $("status").className = job.running ? "muted" : job.code === 0 ? "on" : "bad";
+}
+
+async function refresh() {
+    state = await api("/api/state");
+    render();
+}
+
+async function follow() {
+    let job = await api("/api/job");
+    show(job);
+    render();
+    while (job.running) {
+        await new Promise((done) => setTimeout(done, 1000));
+        job = await api("/api/job");
+        show(job);
+    }
+    await refresh();
+}
+
+async function run(request) {
+    $("error").textContent = "";
+    busy = true;
+    render();
+    try {
+        show(await api("/api/run", request));
+        await follow();
+    } catch (error) {
+        $("error").textContent = error.message;
+        busy = false;
+        await refresh().catch(() => {});
+    }
+}
+
+for (const node of document.querySelectorAll("header button")) {
+    node.addEventListener("click", () => {
+        if (!node.dataset.confirm || window.confirm(node.dataset.confirm)) run({ action: node.dataset.run });
+    });
+}
+
+refresh().then(follow).catch((error) => {
+    $("summary").textContent = "";
+    $("error").textContent = error.message;
+});
+// Picks up changes made in the terminal.
+setInterval(() => { if (!busy && !document.hidden && state) refresh().catch(() => {}); }, 10000);
+</script>
+</body>
+</html>

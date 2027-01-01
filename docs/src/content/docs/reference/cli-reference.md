@@ -35,6 +35,22 @@ danav down
 
 Stops and removes all containers, and ends every share. Your projects and databases are kept.
 
+### `stop`
+
+```bash
+danav stop <profiles...>
+```
+
+Stops and removes only the optional services you name, such as `danav stop mail cache`. Data and `.env` are not changed, so a service listed in `COMPOSE_PROFILES` starts again with the next `danav up`.
+
+### `panel`
+
+```bash
+danav panel
+```
+
+Starts the [control panel](/DanavBox/features/control-panel/).
+
 ### `restart`
 
 ```bash

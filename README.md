@@ -162,6 +162,23 @@ Good to know:
 - **Undo:** run `mkcert -uninstall` in Ubuntu. In Windows, open `certmgr.msc` and delete the
   mkcert entry under Trusted Root Certification Authorities.
 
+## Control panel (`./danav panel`)
+
+```bash
+./danav panel
+```
+
+Open the address it prints in your browser. From there you can start and stop services, change a
+project's PHP version, run `doctor`, restart or stop DanavBox, and read each command's output.
+Press Ctrl+C in the terminal to close the panel.
+
+- It only listens on `127.0.0.1`, whatever `DANAV_BIND_IP` says. Change the port with
+  `DANAV_PANEL_PORT` in `.env`.
+- The address contains a secret that changes each time. Anyone who has it can control DanavBox.
+- It runs a fixed list of `danav` commands. Removing projects, dropping databases and sharing stay
+  in the terminal.
+- It runs in Ubuntu, not in a container, so PHP projects cannot reach Docker through it.
+
 ## Removing projects (`./danav rm`)
 
 ```bash
@@ -471,6 +488,8 @@ gunzip -c data/backups/20260131-120000/postgres-myapp-20260131-120000.sql.gz \
 |---|---|
 | `./danav up [profiles]` | Start the core stack, plus any of `mail` `cache` `tools` `logs` `dns` `storage` `search` `postgres` `mariadb10` `mysql8` `memcached` `mongo` `php83` `php82` `php81` `php74` |
 | `./danav down` | Stop and remove containers; data is kept |
+| `./danav stop <profiles>` | Stop only those optional services |
+| `./danav panel` | Control DanavBox from a web page |
 | `./danav restart` | Recreate what is running and apply `.env` changes |
 | `./danav status` | Show containers and URLs |
 | `./danav ssl` | Create the HTTPS certificate and show how to trust it |
