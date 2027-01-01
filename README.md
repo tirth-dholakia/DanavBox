@@ -400,8 +400,17 @@ extra servers are available for projects that need another version. They stay of
 
 Each has its own data folder (`data/mariadb10`, `data/mysql8`), and the root password is
 `DANAV_DB_ROOT_PASSWORD` from `.env`. To use one in a project, set its `DB_HOST` in the project's `.env`
-to the host name above, for example `DB_HOST=mariadb10`. The `./danav db` commands still work only with
-the main `mysql` server.
+to the host name above, for example `DB_HOST=mariadb10`.
+
+The `./danav db` commands use the main `mysql` server unless you add `--server`:
+
+```bash
+./danav db create shop --server=mariadb10
+./danav db import shop ./backup.sql.gz --server=mysql8
+```
+
+`./danav db backup-all` saves every database server that is running, and names each file after its
+server. It warns if an extra server has data but is stopped.
 
 ## Database Management (`./danav db`)
 

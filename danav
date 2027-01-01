@@ -437,8 +437,16 @@ ${BOLD}Database commands${RESET}
   ${DANAV} db backup-all [folder]                Save every database, and PostgreSQL's if it
                                                 is running. Default: data/backups/<date>-<time>
   ${DANAV} db gui                                Open Adminer in the browser
+
+Add --server=mariadb10 or --server=mysql8 to use one of the extra servers
+(start it first: ${DANAV} up mariadb10). The default is the main server, mysql.
+backup-all saves every server that is running.
 HELP
 }
+
+# The database server that db_run talks to; "db --server=<name>" changes it.
+DB_SERVER=mysql
+EXTRA_DB_SERVERS=(mariadb10 mysql8)
 
 # db_run <client|dump> <arguments...>
 # The password is read inside the container, where Compose put it from .env, so it
@@ -455,7 +463,7 @@ db_run() {
         shift
         MYSQL_PWD=$MYSQL_ROOT_PASSWORD exec "$tool" --user=root "$@"'
     if [[ $tool == client && -t 0 && -t 1 ]]; then flags=(); fi
-    compose exec "${flags[@]}" mysql sh -c "$script" sh "$tool" "$@"
+    compose exec "${flags[@]}" "$DB_SERVER" sh -c "$script" sh "$tool" "$@"
 }
 
 db_query() { db_run client --batch --skip-column-names --execute="$1" </dev/null; }
@@ -527,7 +535,7 @@ db_create() {
 
 For your project's .env:
 
-  DB_HOST=mysql
+  DB_HOST=$DB_SERVER
   DB_PORT=3306
   DB_DATABASE=$name
   DB_USERNAME=root
@@ -648,7 +656,7 @@ pg_export() { # <name> <file.sql.gz>
 }
 
 db_backup-all() {
-    local stamp folder kind name names file saved=0 bad=() jobs=()
+    local stamp folder kind name names file server active saved=0 bad=() jobs=()
     [[ $# -le 1 && ${1-} != -* ]] || die "Usage: ${DANAV} db backup-all [folder]"
     stamp=$(date +%Y%m%d-%H%M%S)
     folder=${1:-$DANAV_ROOT/data/backups/$stamp}
@@ -657,7 +665,20 @@ db_backup-all() {
     while IFS= read -r name; do
         if [[ -n $name ]]; then jobs+=("mariadb $name"); fi
     done <<<"$names"
-    if grep -qx postgres <<<"$(running)"; then
+    active=$(running)
+    for server in "${EXTRA_DB_SERVERS[@]}"; do
+        if grep -qx "$server" <<<"$active"; then
+            names=$(DB_SERVER=$server; db_names) \
+                || { bad+=("$server: could not list its databases"); continue; }
+            while IFS= read -r name; do
+                if [[ -n $name ]]; then jobs+=("$server $name"); fi
+            done <<<"$names"
+        # The server takes over the folder's ownership when it first starts.
+        elif [[ -d $DANAV_ROOT/data/$server && ! -O $DANAV_ROOT/data/$server ]]; then
+            warn "$server has data but is not running, so it is NOT in this backup. Start it with: ${DANAV} up $server"
+        fi
+    done
+    if grep -qx postgres <<<"$active"; then
         names=$(pg_run psql --dbname=postgres --tuples-only --no-align \
             --command='SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname') \
             || die "Could not list the PostgreSQL databases."
@@ -668,7 +689,7 @@ db_backup-all() {
     elif [[ -d $DANAV_ROOT/data/postgres && ! -O $DANAV_ROOT/data/postgres ]]; then
         warn "PostgreSQL has data but is not running, so it is NOT in this backup. Start it with: ${DANAV} up postgres"
     fi
-    if [[ ${#jobs[@]} -eq 0 ]]; then
+    if [[ ${#jobs[@]} -eq 0 && ${#bad[@]} -eq 0 ]]; then
         info "There are no databases to back up"
         return
     fi
@@ -678,11 +699,11 @@ db_backup-all() {
     for name in "${jobs[@]}"; do
         kind=${name%% *} name=${name#* }
         file="$folder/$kind-$name-$stamp.sql.gz"
-        if [[ $kind == mariadb ]]; then
-            (db_export "$name" "$file") || { bad+=("$kind: $name"); continue; }
-        else
-            (pg_export "$name" "$file") || { bad+=("$kind: $name"); continue; }
-        fi
+        case $kind in
+            postgres) (pg_export "$name" "$file") || { bad+=("$kind: $name"); continue; } ;;
+            mariadb) (db_export "$name" "$file") || { bad+=("$kind: $name"); continue; } ;;
+            *) (DB_SERVER=$kind; db_export "$name" "$file") || { bad+=("$kind: $name"); continue; } ;;
+        esac
         if gzip -t -- "$file" 2>/dev/null; then
             saved=$((saved + 1))
         else
@@ -712,18 +733,34 @@ db_gui() {
     fi
     url="http://localhost:$(setting DANAV_ADMINER_PORT 8080)"
     printf 'Adminer: %s\n' "$url"
-    echo "Log in with server mysql, user root and DANAV_DB_ROOT_PASSWORD from .env."
+    echo "Log in with server $DB_SERVER, user root and DANAV_DB_ROOT_PASSWORD from .env."
     open_browser "$url"
 }
 
 cmd_db() {
-    local action=$1
+    local arg server='' args=()
+    for arg in "$@"; do
+        case $arg in
+            --server=*) server=${arg#*=} ;;
+            *) args+=("$arg") ;;
+        esac
+    done
+    set -- "${args[@]}"
+    local action=${1-}
+    [[ -n $action ]] || { db_usage; return; }
     shift
     case $action in
         list | create | drop | import | export | shell | backup-all | gui) ;;
         *) die "Unknown command 'db $action'. See: ${DANAV} db --help" ;;
     esac
-    grep -qx mysql <<<"$(running)" || die "The database is not running. Start it with: ${DANAV} up"
+    if [[ -n $server ]]; then
+        [[ $action != backup-all ]] || die "backup-all saves every running server, so leave --server off."
+        [[ " mysql ${EXTRA_DB_SERVERS[*]} " == *" $server "* ]] \
+            || die "Unknown database server '$server'. Choose from: mysql ${EXTRA_DB_SERVERS[*]}"
+        DB_SERVER=$server
+    fi
+    grep -qx "$DB_SERVER" <<<"$(running)" \
+        || die "The $DB_SERVER database is not running. Start it with: ${DANAV} up${server:+ $server}"
     if [[ $action == list && $# -gt 0 ]]; then die "Usage: ${DANAV} db list"; fi
     "db_$action" "$@"
 }
@@ -2327,6 +2364,7 @@ complete_words() { # <words after danav...>
             fi
             ;;
         db)
+            if [[ $last == --* ]]; then printf '%s\n' --server=mysql --server=mariadb10 --server=mysql8; fi
             case $count:$action in
                 2:*) printf '%s\n' list create drop import export shell backup-all gui ;;
                 3:drop | 3:import | 3:export | 3:shell) complete_databases ;;
