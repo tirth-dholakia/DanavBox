@@ -75,10 +75,9 @@ pre { margin: 0; max-height: 22rem; overflow: auto; white-space: pre-wrap; overf
                 <h2>New project</h2>
                 <form id="new">
                     <label>Name
-                        <input id="new-name" required maxlength="63" autocomplete="off" spellcheck="false"
-                            pattern="[a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?">
+                        <input id="new-name" required autocomplete="off" spellcheck="false" aria-describedby="new-hint">
                     </label>
-                    <p class="muted">Lower-case letters, numbers and hyphens.</p>
+                    <p id="new-hint" class="muted" aria-live="polite"></p>
                     <label>Type
                         <select id="new-type">
                             <option value="php">Plain PHP</option>
@@ -277,12 +276,29 @@ for (const node of document.querySelectorAll("nav button")) {
 }
 openPage(sessionStorage.getItem("danav-page") === "projects" ? "projects" : "services");
 
+// The name becomes a folder and a web address, so only a-z, 0-9 and hyphens can be used.
+function webName(text) {
+    return text.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 63).replace(/-+$/, "");
+}
+function previewName() {
+    const typed = $("new-name").value;
+    const name = webName(typed);
+    $("new-name").setCustomValidity(typed && !name ? "Use at least one letter a-z or number." : "");
+    $("new-hint").textContent = name
+        ? `Will be created as ${name}, in www/${name}.`
+        : "Used in the web address. Spaces and capitals are converted for you.";
+}
+$("new-name").addEventListener("input", previewName);
+$("new").addEventListener("reset", () => setTimeout(previewName));
+previewName();
+
 // Laravel and WordPress normally need a database; plain PHP often does not.
 $("new-type").addEventListener("change", () => { $("new-db").checked = $("new-type").value !== "php"; });
 $("new").addEventListener("submit", async (event) => {
     event.preventDefault();
     if (busy) return;
-    const name = $("new-name").value;
+    const name = webName($("new-name").value);
     const created = await run({ action: "new", target: name, type: $("new-type").value,
         version: $("new-php").value, database: $("new-db").checked });
     if (created) $("new").reset();
