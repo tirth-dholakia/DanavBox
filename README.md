@@ -89,6 +89,19 @@ prints its address.
 
 Laravel serves from `public`, so link it: `ln -s public www/myapp/htdocs`
 
+## Windows setup in one step
+
+HTTPS and wildcard DNS each need something done in Windows. After `./danav ssl` and
+`./danav dns init`, one command does both:
+
+```bash
+./danav doctor --fix-windows
+```
+
+Run the line it prints in a normal PowerShell window, and say yes to its prompts. To reverse it
+later, run `./danav doctor --undo-windows` and the line that prints. Either works with only one of
+the two set up. The separate steps below still work.
+
 ## Wildcard DNS (`*.loc`) on Windows + WSL2
 
 Set this up once and every `<project>.loc` works without editing the hosts file. If you
@@ -467,6 +480,7 @@ gunzip -c data/backups/20260131-120000/postgres-myapp-20260131-120000.sql.gz \
 | `./danav new <project>` | Create a plain PHP, Laravel or WordPress project |
 | `./danav rm <project>` | Delete a project, and its database with `--drop-db` |
 | `./danav doctor` | Check that everything works |
+| `./danav doctor --fix-windows` / `--undo-windows` | Print the command that sets up, or removes, HTTPS and DNS in Windows |
 | `./danav install`, `uninstall` | Make `danav` work from any folder, or undo it |
 | `./danav update [--no-pull] [--rebuild]` | Get the newest `danav` and images, then run `doctor` |
 | `./danav php-use <project> <version>` | Set a project's PHP version |

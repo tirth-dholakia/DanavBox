@@ -69,6 +69,11 @@ danav doctor
 
 Checks Docker, settings, containers, ports, HTTPS, DNS, the database, the Node.js tools and your proxies, and shows a fix for each problem. It warns about [default passwords](/DanavBox/getting-started/configuration/#default-passwords). It changes nothing. It exits with an error if a check fails, but not for warnings, so scripts can use it.
 
+| Option | What it does |
+|---|---|
+| `--fix-windows` | Prints one PowerShell command that trusts the certificate and adds the DNS rule in Windows. |
+| `--undo-windows` | Prints the command that removes both again. |
+
 ### `update`
 
 ```bash

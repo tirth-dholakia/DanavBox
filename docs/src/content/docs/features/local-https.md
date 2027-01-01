@@ -53,3 +53,7 @@ PHP can reach other projects by their `.loc` name from inside its container, but
 
 1. In Ubuntu, run `mkcert -uninstall`.
 2. In Windows, open `certmgr.msc` and delete the mkcert entry under **Trusted Root Certification Authorities**.
+
+## Windows setup in one step
+
+After `danav ssl` and `danav dns init`, `danav doctor --fix-windows` prints one PowerShell command that does the Windows part of both. Run it in a normal PowerShell window and say yes to its prompts. `danav doctor --undo-windows` prints the command that reverses it.
