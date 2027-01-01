@@ -3,7 +3,7 @@
 Ideas from comparing DanavBox with Devilbox. Not yet scheduled.
 
 1. **Database version per project.** Partly done: optional `mariadb10` and `mysql8` servers, and `./danav db --server`. Still to do: let `new` and `rm --drop-db` use those servers, have `doctor` check their passwords, and offer other PostgreSQL versions.
-2. **Optional MongoDB and Memcached profiles.** Add them next to Redis, using the same profile pattern as `storage` and `search`.
+2. **Optional MongoDB and Memcached profiles.** Done: `./danav up mongo memcached`. Still to do: include MongoDB in `db backup-all`.
 3. **Stronger default logins.** Warn in `./danav doctor` when the example passwords (`danavadmin`/`danavsecret`, `postgres`/`postgres`) are still in use, especially if ports are shared.
 4. **PHP 8.1 (and older only if needed).** 7.4 is end-of-life. Add 8.1 before any versions older than that.
 5. **Windows setup in one step.** Replace the separate DNS and certificate PowerShell steps with one `danav doctor --fix-windows` command that prints the command and has a matching undo.

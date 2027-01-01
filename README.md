@@ -6,7 +6,7 @@
 
 A small, modular local web development stack for WSL2: nginx, PHP and MariaDB,
 with optional Mailpit, Redis, Adminer, Dozzle, Xdebug, S3 storage, Meilisearch and
-PostgreSQL. Every folder in `www/` gets its own address.
+PostgreSQL, MongoDB and Memcached. Every folder in `www/` gets its own address.
 
 ## Requirements
 
@@ -412,6 +412,17 @@ The `./danav db` commands use the main `mysql` server unless you add `--server`:
 `./danav db backup-all` saves every database server that is running, and names each file after its
 server. It warns if an extra server has data but is stopped.
 
+## MongoDB and Memcached
+
+```bash
+./danav up mongo memcached
+```
+
+PHP has the `mongodb` and `memcached` extensions. From your apps, use
+`mongodb://danav:danav@mongo:27017` (the login is `DANAV_MONGO_USER` and `DANAV_MONGO_PASSWORD`) and
+`memcached:11211`. MongoDB is also open to Windows on `127.0.0.1:27017`, and its data stays in
+`data/mongo`. `./danav db backup-all` does not include MongoDB.
+
 ## Database Management (`./danav db`)
 
 | Command | What it does |
@@ -445,7 +456,7 @@ gunzip -c data/backups/20260131-120000/postgres-myapp-20260131-120000.sql.gz \
 
 | Command | What it does |
 |---|---|
-| `./danav up [profiles]` | Start the core stack, plus any of `mail` `cache` `tools` `logs` `dns` `storage` `search` `postgres` `php83` `php82` `php74` |
+| `./danav up [profiles]` | Start the core stack, plus any of `mail` `cache` `tools` `logs` `dns` `storage` `search` `postgres` `mariadb10` `mysql8` `memcached` `mongo` `php83` `php82` `php74` |
 | `./danav down` | Stop and remove containers; data is kept |
 | `./danav restart` | Recreate what is running and apply `.env` changes |
 | `./danav status` | Show containers and URLs |
@@ -481,6 +492,8 @@ cd www/myapp && ../../danav composer install
 |---|---|---|---|
 | Database | `mysql` | 3306 | `root` / `DANAV_DB_ROOT_PASSWORD` |
 | Redis (`cache`) | `redis` | 6379 | none |
+| Memcached (`memcached`) | `memcached` | 11211 | none |
+| MongoDB (`mongo`) | `mongo` | 27017 | `DANAV_MONGO_USER` / `DANAV_MONGO_PASSWORD` |
 | Mailpit SMTP (`mail`) | `mailpit` | 1025 | none |
 | PostgreSQL (`postgres`) | `postgres` | 5432 | `DANAV_PG_USER` / `DANAV_PG_PASSWORD` |
 | S3 (`storage`) | `rustfs` | 9000 | `DANAV_S3_ACCESS_KEY` / `DANAV_S3_SECRET_KEY` |
