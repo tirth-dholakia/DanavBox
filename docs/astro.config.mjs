@@ -43,6 +43,7 @@ export default defineConfig({
             'services/databases',
             'services/optional-profiles',
             'services/storage-search-postgresql',
+            'services/mongodb-memcached',
           ],
         },
         {
