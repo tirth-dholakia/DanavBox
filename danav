@@ -38,6 +38,8 @@ Usage: ${DANAV} <command> [arguments]
                       (versions your projects use start anyway).
                       For example: ${DANAV} up logs
   down                Stop and remove the containers (your data is kept)
+  stop <profiles...>  Stop only these optional services
+  panel               Control DanavBox from a web page in your browser
   restart             Recreate the running containers and apply .env changes
   status              Show containers and URLs
   new <project>       Create a plain PHP, Laravel or WordPress project
@@ -1824,6 +1826,57 @@ cmd_down() {
     compose --profile '*' down --remove-orphans
 }
 
+# Stops and removes optional services, without changing .env or any data.
+cmd_stop() {
+    local profile service services=() flags=()
+    [[ $# -gt 0 ]] || die "Usage: ${DANAV} stop <profile>... To stop everything: ${DANAV} down"
+    for profile in "$@"; do
+        case $profile in
+            mail) service=mailpit ;;
+            cache) service=redis ;;
+            tools) service=adminer ;;
+            logs) service=dozzle ;;
+            storage) service=rustfs ;;
+            search) service=meilisearch ;;
+            dns | postgres | mariadb10 | mysql8 | memcached | mongo | php83 | php82 | php81 | php74) service=$profile ;;
+            *) die "Cannot stop '$profile'. Choose from: mail cache tools logs dns storage search postgres mariadb10 mysql8 memcached mongo php83 php82 php81 php74" ;;
+        esac
+        flags+=(--profile "$profile") services+=("$service")
+    done
+    compose "${flags[@]}" rm --stop --force "${services[@]}"
+}
+
+# --- Control panel ------------------------------------------------------------
+
+# What the panel shows, one tab-separated record per line.
+cmd_panel_state() {
+    local service name version scheme=http port dns=0 host_suffix=.localhost
+    load_settings
+    port=$(port_part "$(setting DANAV_HTTP_PORT 80)" 80)
+    if has_cert; then scheme=https port=$(port_part "$(setting DANAV_HTTPS_PORT 443)" 443); fi
+    for service in $(running); do
+        printf 'running\t%s\n' "$service"
+        case $service in
+            dns) dns=1 ;;
+            mailpit) printf 'link\tmailpit\thttp://localhost:%s\n' "$(setting DANAV_MAILPIT_PORT 8025)" ;;
+            adminer) printf 'link\tadminer\thttp://localhost:%s\n' "$(setting DANAV_ADMINER_PORT 8080)" ;;
+            dozzle) printf 'link\tdozzle\thttp://127.0.0.1:%s\n' "$(setting DANAV_DOZZLE_PORT 8888)" ;;
+        esac
+    done
+    # Without DanavBox's DNS, only .localhost is sure to work in a browser.
+    if [[ $dns -eq 1 ]]; then host_suffix=$SUFFIX; fi
+    for version in "${PHP_VERSIONS[@]}"; do printf 'php\t%s\n' "$version"; done
+    for name in $(projects); do
+        printf 'project\t%s\t%s\t%s://%s%s\n' "$name" "$(project_php "$name" 2>/dev/null)" "$scheme" "$name$host_suffix" "$port"
+    done
+}
+
+cmd_panel() {
+    [[ $# -eq 0 ]] || die "Usage: ${DANAV} panel"
+    command -v python3 >/dev/null || die "The panel needs python3. Install it with: sudo apt install python3"
+    exec python3 "$DANAV_ROOT/scripts/panel.py" "$(setting DANAV_PANEL_PORT 8900)"
+}
+
 # The profiles of the optional services that are running now.
 running_profiles() {
     local service
@@ -2415,14 +2468,14 @@ complete_words() { # <words after danav...>
     local count=$# last=${*: -1} command=${1-} action=${2-} before=''
     if [[ $count -gt 1 ]]; then before=${*: -2:1}; fi
     if [[ $count -le 1 ]]; then
-        printf '%s\n' up down restart status new rm doctor install uninstall update ssl logs dns db pg \
+        printf '%s\n' up down stop restart status panel new rm doctor install uninstall update ssl logs dns db pg \
             php-use php-sync proxy share xdebug shell php composer artisan node npm npx pnpm \
             node-use dev build help
         return
     fi
     case $command in
         doctor) if [[ $count -eq 2 ]]; then printf '%s\n' --fix-windows --undo-windows; fi ;;
-        up) printf '%s\n' mail cache tools logs dns storage search postgres mariadb10 mysql8 memcached mongo php83 php82 php81 php74 ;;
+        up | stop) printf '%s\n' mail cache tools logs dns storage search postgres mariadb10 mysql8 memcached mongo php83 php82 php81 php74 ;;
         logs) printf '%s\n' nginx php84 php83 php82 php81 php74 mysql mariadb10 mysql8 mailpit redis memcached mongo adminer dozzle dns \
             rustfs meilisearch postgres ;;
         new)
@@ -2859,7 +2912,8 @@ main() {
             case ${1:-help} in help | -h | --help) share_usage; return ;; esac
             ;;
         __complete) complete_words "$@" 2>/dev/null || true; return ;;
-        up | down | restart | status | ssl | dns | pg | logs | rm | doctor | install | uninstall | update | php-use | php-sync | xdebug | shell | php | composer | artisan | node | npm | npx | pnpm | node-use | dev | build) ;;
+        __panel-state) cmd_panel_state; return ;;
+        up | down | stop | restart | status | panel | ssl | dns | pg | logs | rm | doctor | install | uninstall | update | php-use | php-sync | xdebug | shell | php | composer | artisan | node | npm | npx | pnpm | node-use | dev | build) ;;
         *) usage >&2; die "Unknown command '$command'." ;;
     esac
 
@@ -2874,7 +2928,7 @@ main() {
     prepare
 
     case $command in
-        up | down | restart | status | ssl | dns | db | pg | logs | new | rm | update | proxy | share | php-use | php-sync | xdebug | node-use | dev | build)
+        up | down | stop | restart | status | panel | ssl | dns | db | pg | logs | new | rm | update | proxy | share | php-use | php-sync | xdebug | node-use | dev | build)
             "cmd_$command" "$@"
             return
             ;;

@@ -35,6 +35,7 @@ export default defineConfig({
             'features/reverse-proxy',
             'features/sharing',
             'features/xdebug-logging',
+            'features/control-panel',
           ],
         },
         {
