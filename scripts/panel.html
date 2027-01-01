@@ -39,7 +39,8 @@ label.check { display: flex; align-items: center; gap: .4rem; }
 input:not([type="checkbox"]) { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: .25rem .6rem; width: 18rem; max-width: 100%; }
 .project { flex-wrap: wrap; }
 .tools { display: flex; flex-wrap: wrap; gap: .4rem; flex-basis: 100%; font-size: .85rem; }
-.project .muted { display: block; font-size: .85rem; overflow-wrap: anywhere; }
+.project .muted, .project .detail { display: block; font-size: .85rem; overflow-wrap: anywhere; }
+.project a { overflow-wrap: anywhere; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; }
 ul { margin: 0; padding: 0; list-style: none; }
 li { display: flex; align-items: center; gap: .6rem; padding: .4rem 0; }
@@ -132,6 +133,19 @@ pre { margin: 0; max-height: 22rem; overflow: auto; white-space: pre-wrap; overf
         </div>
         <div id="page-projects" class="stack" hidden>
             <section class="card"><h2>Projects</h2><ul id="projects"></ul></section>
+            <section class="card">
+                <h2>Public sharing</h2>
+                <ul id="shares"></ul>
+                <form id="share">
+                    <label>Project <select id="share-project"></select></label>
+                    <label>Only let in these email addresses (optional)
+                        <input id="share-emails" autocomplete="off" spellcheck="false">
+                    </label>
+                    <p class="muted">Leave empty and anyone with the address can open the site.
+                        Closing the panel ends the shares it started.</p>
+                    <button id="share-submit" disabled>Share on the internet</button>
+                </form>
+            </section>
             <section class="card">
                 <h2>New project</h2>
                 <form id="new">
@@ -284,10 +298,53 @@ function render() {
         return row;
     }));
     if (!Object.keys(state.xdebug).length) $("xdebug").append(element("li", "No PHP version is running.", "muted"));
+    renderShares();
     fillServices();
     for (const node of document.querySelectorAll("header button, #db-backup")) node.disabled = busy;
     $("db-submit").disabled = busy || !$("db-server").value;
     for (const node of document.querySelectorAll("#databases button")) node.disabled = busy;
+}
+
+function renderShares() {
+    const rows = state.shares.map((share) => {
+        const row = element("li");
+        const name = element("div");
+        name.append(element("strong", share.name));
+        if (share.failed) name.append(element("span", "Sharing failed", "bad detail"));
+        else if (!share.url) name.append(element("span", "Starting", "muted detail"));
+        else if (share.ready) name.append(link(share.url, share.url));
+        // Not a link yet: opening it too early makes the browser remember that it does not exist.
+        else name.append(element("span", share.url, "detail"),
+            element("span", "Being published, which can take up to 10 minutes", "muted detail"));
+        row.className = "project";
+        row.append(name, element("span", undefined, "grow"));
+        const stop = element("button", share.failed ? "Dismiss" : "Stop");
+        stop.setAttribute("aria-label", `${stop.textContent} sharing ${share.name}`);
+        stop.addEventListener("click", () => changeShare({ target: share.name, stop: true }));
+        row.append(stop);
+        if (share.output && !share.ready) row.append(element("pre", share.output, "tools"));
+        return row;
+    });
+    if (!rows.length) rows.push(element("li", "Nothing is shared.", "muted"));
+    $("shares").replaceChildren(...rows);
+    const names = state.projects.map((p) => p.name).filter((name) => name !== "demo");
+    const select = $("share-project");
+    if ([...select.options].map((o) => o.value).join() !== names.join()) {
+        const chosen = select.value;
+        select.replaceChildren(...names.map((name) => new Option(name)));
+        if (names.includes(chosen)) select.value = chosen;
+    }
+    $("share-submit").disabled = !names.length || !state.running.includes("nginx");
+}
+
+async function changeShare(body) {
+    $("error").textContent = "";
+    try {
+        await api("/api/share", body);
+    } catch (error) {
+        $("error").textContent = error.message;
+    }
+    await refresh().catch(() => {});
 }
 
 // [tool it needs, action, button text, question to ask first]
@@ -473,6 +530,19 @@ $("log-service").addEventListener("change", () => {
     readLog();
 });
 setInterval(readLog, 3000);
+$("share").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const target = $("share-project").value;
+    const emails = $("share-emails").value.split(/[\s,]+/).filter(Boolean);
+    const who = emails.length ? "Only the addresses you gave can open it." : "Anyone who has the address can open it.";
+    if (window.confirm(`Put ${target} on the internet? ${who} PHP errors are shown in full, and can reveal code and passwords.`)) {
+        await changeShare({ target, emails });
+    }
+});
+// A share gets its address and is published while nothing else happens.
+setInterval(() => {
+    if (!busy && !document.hidden && state && state.shares.some((s) => !s.failed && !s.ready)) refresh().catch(() => {});
+}, 3000);
 $("db-backup").addEventListener("click", () => { if (!busy) run({ action: "db-backup-all" }); });
 $("db-new").addEventListener("submit", async (event) => {
     event.preventDefault();

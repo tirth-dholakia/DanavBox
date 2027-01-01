@@ -8,6 +8,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import subprocess
 import sys
 import threading
@@ -42,6 +43,8 @@ NODE_VERSIONS = ("lts", "24", "22", "20")
 PROJECT_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 # The same rule as "danav db". It cannot start with "-" either.
 DATABASE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,63}")
+# The same rule as "danav share --allow-email".
+EMAIL = re.compile(r"(\*|[A-Za-z0-9._%+-]+)@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
 TOKEN = secrets.token_urlsafe(32)
 
 
@@ -94,7 +97,7 @@ def read_databases():
 
 
 def read_state():
-    state = {"running": [], "projects": [], "php": [], "links": {}, "xdebug": {}}
+    state = {"running": [], "projects": [], "php": [], "links": {}, "xdebug": {}, "shares": {}}
     for line in output_of("__panel-state").splitlines():
         kind, *fields = line.split("\t")
         if kind == "running":
@@ -105,6 +108,8 @@ def read_state():
             state["php"].append(fields[0])
         elif kind == "xdebug":
             state["xdebug"][fields[0]] = fields[1]
+        elif kind == "share":
+            state["shares"][fields[0]] = fields[1]
         elif kind == "link":
             state["links"][fields[0]] = fields[1]
     return state
@@ -222,6 +227,95 @@ class Job:
 JOB = Job()
 
 
+class Share:
+    """A "danav share" that the panel started. It lasts as long as that command runs."""
+
+    def __init__(self, command):
+        self.output = ""
+        self.stopping = False
+        self.process = subprocess.Popen(
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, errors="replace",
+        )
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in self.process.stdout:
+            self.output = (self.output + line)[-4000:]
+        self.process.wait()
+
+    def running(self):
+        return self.process.poll() is None
+
+    def stop(self):
+        self.stopping = True
+        if self.running():
+            # danav removes its tunnel when it is told to end.
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+
+
+SHARES = {}
+SHARES_LOCK = threading.Lock()
+
+
+def read_shares(urls):
+    """The shares from the panel and the terminal; urls is what danav says is shared."""
+    with SHARES_LOCK:
+        # One that ended as asked needs no message. A failed one stays, to say why.
+        for name, share in list(SHARES.items()):
+            if not share.running() and (share.stopping or share.process.returncode == 0):
+                del SHARES[name]
+        shares = []
+        for name in sorted({*urls, *SHARES}):
+            share = SHARES.get(name)
+            mine = share is not None
+            failed = mine and not share.running()
+            shares.append({
+                "name": name,
+                "url": "" if failed else urls.get(name, ""),
+                # Only for the panel's own is it known whether the address is published yet.
+                "ready": not mine or "The address works now" in share.output,
+                "failed": failed,
+                "output": share.output if mine else "",
+            })
+        return shares
+
+
+def change_share(request):
+    """Starts or stops a share, or raises ValueError."""
+    target = request.get("target")
+    state = read_state()
+    if request.get("stop") is True:
+        with SHARES_LOCK:
+            share = SHARES.get(target)
+        if share:
+            share.stop()
+        if target in read_state()["shares"]:
+            output_of("share", "stop", target)
+        elif not share:
+            raise ValueError("That project is not shared.")
+        return
+    emails = request.get("emails")
+    names = [p["name"] for p in state["projects"]]
+    # "demo" shows details of this PC; danav refuses it too.
+    if (target not in names or target == "demo" or not isinstance(emails, list) or len(emails) > 10
+            or not all(isinstance(e, str) and EMAIL.fullmatch(e) for e in emails)):
+        raise ValueError("That action is not allowed.")
+    with SHARES_LOCK:
+        if target in state["shares"] or (target in SHARES and SHARES[target].running()):
+            raise ValueError("That project is already shared.")
+        SHARES[target] = Share(danav("share", target, *[f"--allow-email={e}" for e in emails]))
+
+
+def panel_state():
+    state = read_state()
+    return {**state, "shares": read_shares(state["shares"]), "outdated": outdated()}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "danav-panel"
 
@@ -273,7 +367,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path)
         readers = {
-            "/api/state": lambda: {**read_state(), "outdated": outdated()},
+            "/api/state": panel_state,
             "/api/job": JOB.snapshot,
             "/api/databases": read_databases,
             "/api/logs": lambda: read_logs(parse_qs(url.query).get("service", [""])[0]),
@@ -294,7 +388,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, {"error": "Not found."})
 
     def do_POST(self):
-        if self.path != "/api/run":
+        if self.path not in ("/api/run", "/api/share"):
             self.reply(404, {"error": "Not found."})
             return
         if self.refused():
@@ -308,6 +402,13 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Bad request.")
         except ValueError as error:
             self.reply(400, {"error": str(error)})
+            return
+        # A share runs on beside other commands, so it is not a job.
+        if self.path == "/api/share":
+            def change():
+                change_share(request)
+                return {}
+            self.read(change)
             return
         if not JOB.claim():
             self.reply(409, {"error": "Another command is still running."})
@@ -331,12 +432,20 @@ def main():
     print("DanavBox control panel. Open this address in your browser:\n")
     print(f"  http://127.0.0.1:{server.server_address[1]}/#{TOKEN}\n")
     print("Anyone with this address can control DanavBox. Press Ctrl+C to stop.", flush=True)
+    def end(*_):
+        raise KeyboardInterrupt
+
+    # So that shares also end when the panel is told to, or its terminal is closed.
+    signal.signal(signal.SIGTERM, end)
+    signal.signal(signal.SIGHUP, end)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nPanel stopped.")
     finally:
         server.server_close()
+        for share in list(SHARES.values()):
+            share.stop()
 
 
 if __name__ == "__main__":

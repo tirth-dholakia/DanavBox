@@ -175,7 +175,7 @@ Press Ctrl+C in the terminal to close the panel.
 - It only listens on `127.0.0.1`, whatever `DANAV_BIND_IP` says. Change the port with
   `DANAV_PANEL_PORT` in `.env`.
 - The address contains a secret that changes each time. Anyone who has it can control DanavBox.
-- It runs a fixed list of `danav` commands. Removing projects, dropping databases and sharing stay
+- It runs a fixed list of `danav` commands. Removing projects and dropping databases stay
   in the terminal.
 - It runs in Ubuntu, not in a container, so PHP projects cannot reach Docker through it.
 

@@ -14,13 +14,14 @@ From the page you can:
 - start and stop optional services
 - on the **Projects** page, see each project's type, folder and address, change its PHP version, and create a new PHP, Laravel or WordPress project
 - in a project, run `composer install`, `npm install` or `pnpm install`, `artisan migrate`, clear Laravel's caches, and choose the Node.js version. Only the buttons that fit the project's files are shown. These run the project's own code, so use them on projects you trust
+- on the **Projects** page, share a project on the internet with a temporary address, optionally only for the email addresses you give, and stop it again. Closing the panel ends the shares it started. See the warnings for `danav share` first: anyone allowed in can see the site, and PHP errors are shown in full
 - turn Xdebug on or off for each running PHP version
 - on the **Databases** page, list and create databases, export one, or back up all of them into `data/backups`
 - on the **Logs** page, watch the last 200 lines of a running service's log
 - run `doctor`, restart or stop DanavBox
 - read the output of each command
 
-One command runs at a time. Removing projects, dropping databases and sharing stay in the terminal.
+One command runs at a time. Removing projects and dropping databases stay in the terminal.
 
 ## Safety
 
