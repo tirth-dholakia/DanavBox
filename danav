@@ -47,6 +47,8 @@ Usage: ${DANAV} <command> [arguments]
                       Delete a project, and its database if you ask
 
   doctor              Check that everything works, and show how to fix it
+                      --fix-windows prints one command that sets up HTTPS and
+                      DNS in Windows, --undo-windows the one that removes them
   install             Make danav work from any folder; uninstall undoes it
   update [--no-pull] [--rebuild]
                       Get the newest danav with Git (skipped if you changed its
@@ -1348,7 +1350,7 @@ doctor_access() {
         if [[ $(getent ahostsv4 "$name" | awk 'NR == 1 { print $1 }' || true) == 127.0.0.1 ]]; then
             report PASS "Windows and Ubuntu use it"
         else
-            report WARN "Windows does not send *$SUFFIX lookups to danav_dns" "$DANAV dns windows"
+            report WARN "Windows does not send *$SUFFIX lookups to danav_dns" "$DANAV doctor --fix-windows"
         fi
     fi
 
@@ -1435,9 +1437,57 @@ run_doctor() {
     [[ $failed -eq 0 ]]
 }
 
+# Prints one PowerShell line for the Windows side of HTTPS and wildcard DNS.
+windows_setup() { # <fix|undo>
+    local ca='' services line
+    load_settings # doctor does not go through prepare
+    line="powershell -ExecutionPolicy Bypass -File \"$(wslpath -w "$DANAV_ROOT/scripts/setup-windows.ps1")\""
+
+    if has_cert && command -v mkcert >/dev/null; then
+        ca="$(mkcert -CAROOT)/rootCA.pem"
+        line+=" -CaFile \"$(wslpath -w "$ca")\""
+    elif [[ $1 == fix ]]; then
+        warn "No HTTPS certificate yet, so it is left out. For HTTPS, run first: ${DANAV} ssl"
+    fi
+
+    services=$({ running; wanted_profiles; } 2>/dev/null | tr ' ' '\n' || true)
+    if [[ $1 == undo ]]; then
+        line+=" -Tld ${SUFFIX#.} -Remove"
+    elif ! grep -qx dns <<<"$services"; then
+        warn "Wildcard DNS is not set up, so it is left out. For *$SUFFIX, run first: ${DANAV} dns init"
+        [[ -n $ca ]] || die "There is nothing to set up in Windows yet."
+    elif [[ $DNS_PORT != 53 ]]; then
+        warn "Windows can only use port 53, but DANAV_DNS_PORT is $DNS_PORT, so DNS is left out."
+        [[ -n $ca ]] || die "There is nothing to set up in Windows yet."
+    else
+        line+=" -Tld ${SUFFIX#.} -Nameserver $DNS_IP"
+    fi
+
+    if [[ $1 == fix ]]; then
+        echo "Run this in a normal PowerShell window on Windows. Say yes to its prompts:"
+    else
+        echo "Run this in a normal PowerShell window on Windows to remove what DanavBox added:"
+    fi
+    printf '\n  %s\n\n' "$line"
+    if [[ $1 == fix ]]; then
+        echo "To undo it later: ${DANAV} doctor --undo-windows"
+    elif [[ -n $ca ]]; then
+        echo "Other tools that use mkcert on this PC share that certificate."
+    fi
+}
+
 cmd_doctor() {
-    [[ $# -eq 0 ]] || die "Usage: $DANAV doctor"
-    run_doctor
+    case $# in
+        0) run_doctor ;;
+        1)
+            case $1 in
+                --fix-windows) windows_setup fix ;;
+                --undo-windows) windows_setup undo ;;
+                *) die "Usage: $DANAV doctor [--fix-windows|--undo-windows]" ;;
+            esac
+            ;;
+        *) die "Usage: $DANAV doctor [--fix-windows|--undo-windows]" ;;
+    esac
 }
 
 # --- Removing projects --------------------------------------------------------
@@ -2371,6 +2421,7 @@ complete_words() { # <words after danav...>
         return
     fi
     case $command in
+        doctor) if [[ $count -eq 2 ]]; then printf '%s\n' --fix-windows --undo-windows; fi ;;
         up) printf '%s\n' mail cache tools logs dns storage search postgres mariadb10 mysql8 memcached mongo php83 php82 php81 php74 ;;
         logs) printf '%s\n' nginx php84 php83 php82 php81 php74 mysql mariadb10 mysql8 mailpit redis memcached mongo adminer dozzle dns \
             rustfs meilisearch postgres ;;

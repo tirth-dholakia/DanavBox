@@ -78,3 +78,7 @@ danav dns remove
 ```
 
 This stops the container, removes `dns` from `COMPOSE_PROFILES`, and prints the PowerShell command that removes the Windows rule.
+
+## Windows setup in one step
+
+After `danav ssl` and `danav dns init`, `danav doctor --fix-windows` prints one PowerShell command that does the Windows part of both. Run it in a normal PowerShell window and say yes to its prompts. `danav doctor --undo-windows` prints the command that reverses it.
