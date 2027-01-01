@@ -38,7 +38,7 @@ function projectPhp(string $project): string
 {
     $file = "/var/www/$project/.php-version";
     $wanted = is_readable($file) ? trim((string) strtok((string) file_get_contents($file), "\n")) : '';
-    return preg_match('/^(8\.4|8\.3|8\.2|7\.4)(\.\d+)?$/', $wanted, $match)
+    return preg_match('/^(8\.4|8\.3|8\.2|8\.1|7\.4)(\.\d+)?$/', $wanted, $match)
         ? $match[1]
         : (getenv('DANAV_DEFAULT_PHP_VERSION') ?: '8.4');
 }

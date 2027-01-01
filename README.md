@@ -172,7 +172,7 @@ scripts can use it.
 
 ## PHP versions
 
-PHP 8.4 always runs. 8.3, 8.2 and 7.4 can run next to it, and each project uses its own:
+PHP 8.4 always runs. 8.3, 8.2, 8.1 and 7.4 can run next to it, and each project uses its own:
 
 ```bash
 ./danav php-use myapp 8.2
@@ -189,7 +189,7 @@ projects are not interrupted. The first use of a version builds its image, which
 - **Command line:** inside `www/<project>`, `danav php`, `composer` and `shell` use that
   project's version. Name one to override it: `./danav shell 7.4`, `./danav php 8.2 -v`
 
-PHP 7.4 no longer gets security fixes. Use it only for old projects on your own PC.
+PHP 8.1 and 7.4 no longer get security fixes. Use them only for old projects on your own PC.
 
 ## Step debugging with Xdebug (VS Code + WSL2)
 
@@ -456,7 +456,7 @@ gunzip -c data/backups/20260131-120000/postgres-myapp-20260131-120000.sql.gz \
 
 | Command | What it does |
 |---|---|
-| `./danav up [profiles]` | Start the core stack, plus any of `mail` `cache` `tools` `logs` `dns` `storage` `search` `postgres` `mariadb10` `mysql8` `memcached` `mongo` `php83` `php82` `php74` |
+| `./danav up [profiles]` | Start the core stack, plus any of `mail` `cache` `tools` `logs` `dns` `storage` `search` `postgres` `mariadb10` `mysql8` `memcached` `mongo` `php83` `php82` `php81` `php74` |
 | `./danav down` | Stop and remove containers; data is kept |
 | `./danav restart` | Recreate what is running and apply `.env` changes |
 | `./danav status` | Show containers and URLs |
@@ -527,4 +527,4 @@ editing `.env`, and update the projects that use it:
 `DANAV_DB_ROOT_PASSWORD` is shared, so change it on every server you have data in.
 
 After editing `config/php/Dockerfile`, run `docker compose build php84`
-(or `php83`, `php82`, `php74`), then `./danav restart`.
+(or `php83`, `php82`, `php81`, `php74`), then `./danav restart`.
