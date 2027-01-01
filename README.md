@@ -166,8 +166,8 @@ skips the question.
 ./danav doctor
 ```
 
-This checks Docker, your settings, the containers, ports, HTTPS, DNS and the database. Each
-problem comes with a fix. It changes nothing, and exits with an error if a check fails, so
+This checks Docker, your settings, the containers, ports, HTTPS, DNS and the database, and warns
+about [default passwords](#default-passwords). Each problem comes with a fix. It changes nothing, and exits with an error if a check fails, so
 scripts can use it.
 
 ## PHP versions
@@ -509,6 +509,22 @@ Edit `.env`, then run `./danav restart`. Things to know:
 - `DANAV_DB_ROOT_PASSWORD`: only used when `data/mysql` is first created.
 - `DANAV_DB_IMAGE`: do not switch between MariaDB and MySQL with existing data.
 - `DANAV_TLD_SUFFIX`: run `./danav ssl` after changing it, and `./danav dns windows` if you use DNS.
+
+### Default passwords
+
+The passwords in `.env.example` are public. `./danav doctor` warns while a running service still
+uses one. To change one, use letters and numbers, edit `.env` and run `./danav restart`.
+
+The database and MongoDB keep their own copy from the first start, so change it there **before**
+editing `.env`, and update the projects that use it:
+
+| Server | Open a shell | Then run |
+|---|---|---|
+| `mysql`, `mariadb10`, `mysql8` | `./danav db shell` (add `--server=...` for the extras) | `ALTER USER 'root'@'localhost' IDENTIFIED BY 'newpass'; ALTER USER 'root'@'%' IDENTIFIED BY 'newpass';` |
+| `postgres` | `docker exec -it danav_postgres psql -U postgres` | `ALTER USER postgres PASSWORD 'newpass';` |
+| `mongo` | `docker exec -it danav_mongo mongosh -u danav -p danav` | `db.getSiblingDB('admin').changeUserPassword('danav', 'newpass')` |
+
+`DANAV_DB_ROOT_PASSWORD` is shared, so change it on every server you have data in.
 
 After editing `config/php/Dockerfile`, run `docker compose build php84`
 (or `php83`, `php82`, `php74`), then `./danav restart`.

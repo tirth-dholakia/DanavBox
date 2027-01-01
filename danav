@@ -1304,6 +1304,38 @@ env_password_works() {
     [[ $answer == 1 ]]
 }
 
+# Warns about running services that still have the password from .env.example.
+doctor_logins() {
+    local bind entry services key example names='' exposed=''
+    bind=$(setting DANAV_BIND_IP 127.0.0.1)
+    for entry in \
+        'mysql|mariadb10|mysql8 DANAV_DB_ROOT_PASSWORD danav MariaDB/MySQL root' \
+        'mongo DANAV_MONGO_PASSWORD danav MongoDB' \
+        'postgres DANAV_PG_PASSWORD postgres PostgreSQL' \
+        'rustfs DANAV_S3_SECRET_KEY danavsecret S3 storage' \
+        'meilisearch DANAV_MEILI_MASTER_KEY danav-meili-master-key Meilisearch'; do
+        read -r services key example entry <<<"$entry"
+        grep -qxE "$services" <<<"$active" || continue
+        [[ $(setting "$key" "$example") == "$example" ]] || continue
+        names+="${names:+, }$entry"
+        # Only these can be reached through DANAV_BIND_IP, directly or with Adminer.
+        case $key in
+            DANAV_MONGO_PASSWORD) exposed=1 ;;
+            DANAV_DB_ROOT_PASSWORD | DANAV_PG_PASSWORD)
+                if grep -qx adminer <<<"$active"; then exposed=1; fi ;;
+        esac
+    done
+
+    if [[ -z $names ]]; then
+        report PASS "No running service uses an example password"
+    elif [[ $bind != 127.* && -n $exposed ]]; then
+        report WARN "Example passwords are in use ($names), and DANAV_BIND_IP=$bind lets your network reach them" \
+            "Set DANAV_BIND_IP=127.0.0.1, or see 'Default passwords' in README.md"
+    else
+        report WARN "Example passwords are in use: $names" "See 'Default passwords' in README.md"
+    fi
+}
+
 doctor_access() {
     local name="doctor-check-$RANDOM$SUFFIX" scheme=http port host address code
     section "Access"
@@ -1392,7 +1424,10 @@ run_doctor() {
         fi
         doctor_ports
         doctor_https
-        if [[ -n $active ]]; then doctor_access; fi
+        if [[ -n $active ]]; then
+            doctor_access
+            doctor_logins
+        fi
         if grep -qx php84 <<<"$active"; then doctor_node; fi
         if [[ -n $(proxies) ]]; then doctor_proxies; fi
     fi
