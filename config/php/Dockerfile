@@ -30,7 +30,7 @@ RUN apt-get update \
 # mysqli is included because WordPress needs it.
 COPY --from=installer /usr/bin/install-php-extensions /usr/local/bin/
 RUN install-php-extensions \
-        bcmath exif gd intl mbstring mysqli opcache pcntl pdo_mysql pdo_pgsql redis zip
+        bcmath exif gd intl mbstring memcached mongodb mysqli opcache pcntl pdo_mysql pdo_pgsql redis zip
 
 COPY --from=composer /usr/bin/composer /usr/local/bin/composer
 

@@ -34,7 +34,7 @@ Usage: ${DANAV} <command> [arguments]
 
   up [profiles...]    Start the core stack, plus any of: mail cache tools
                       logs dns storage search postgres mariadb10 mysql8
-                      php83 php82 php74
+                      memcached mongo php83 php82 php74
                       (versions your projects use start anyway).
                       For example: ${DANAV} up logs
   down                Stop and remove the containers (your data is kept)
@@ -55,7 +55,8 @@ Usage: ${DANAV} <command> [arguments]
 
   ssl                 Create the HTTPS certificate and show how to trust it
   logs [service]      Follow logs (nginx php84 php83 php82 php74 mysql mailpit
-                      redis adminer dozzle dns rustfs meilisearch postgres)
+                      redis memcached mongo adminer dozzle dns rustfs meilisearch
+                      postgres)
 
   dns init            Start wildcard DNS, so every project name just works
   dns windows         Show the one-time command that connects Windows to it
@@ -118,7 +119,7 @@ prepare() {
         info "Created .env from .env.example"
     fi
     # Created here so Docker does not create them as root.
-    mkdir -p "$DANAV_ROOT"/data/{mysql,mariadb10,mysql8,rustfs,meilisearch,postgres,fnm} "$CERTS" "$XDEBUG"
+    mkdir -p "$DANAV_ROOT"/data/{mysql,mariadb10,mysql8,mongo,rustfs,meilisearch,postgres,fnm} "$CERTS" "$XDEBUG"
     local version
     for version in "${PHP_VERSIONS[@]}"; do
         [[ -f $XDEBUG/$(php_service "$version").ini ]] || write_xdebug "$version" off
@@ -242,7 +243,7 @@ show_urls() {
             done < <(shares)
         fi
     fi
-    if grep -qxE 'mailpit|adminer|dozzle|rustfs|meilisearch|postgres' <<<"$active"; then
+    if grep -qxE 'mailpit|adminer|dozzle|rustfs|meilisearch|postgres|mongo' <<<"$active"; then
         printf '\n%sTools%s\n' "$BOLD" "$RESET"
         if grep -qx mailpit <<<"$active"; then
             printf '  %-14s http://localhost:%s\n' Mailpit "$(setting DANAV_MAILPIT_PORT 8025)"
@@ -262,6 +263,11 @@ show_urls() {
         if grep -qx meilisearch <<<"$active"; then
             printf '  %-14s http://127.0.0.1:%s, in containers http://meilisearch:7700\n' Meilisearch "$(setting DANAV_MEILI_PORT 7700)"
             printf '  %-14s key %s\n' '' "$(setting DANAV_MEILI_MASTER_KEY danav-meili-master-key)"
+        fi
+        if grep -qx mongo <<<"$active"; then
+            printf '  %-14s 127.0.0.1:%s, in containers mongo:27017\n' MongoDB "$(setting DANAV_MONGO_PORT 27017)"
+            printf '  %-14s user %s, password %s\n' '' "$(setting DANAV_MONGO_USER danav)" \
+                "$(setting DANAV_MONGO_PASSWORD danav)"
         fi
         if grep -qx postgres <<<"$active"; then
             printf '  %-14s 127.0.0.1:%s, in containers postgres:5432\n' PostgreSQL "$(setting DANAV_PG_PORT 5432)"
@@ -688,6 +694,10 @@ db_backup-all() {
     # PostgreSQL takes over the folder's ownership when it first starts.
     elif [[ -d $DANAV_ROOT/data/postgres && ! -O $DANAV_ROOT/data/postgres ]]; then
         warn "PostgreSQL has data but is not running, so it is NOT in this backup. Start it with: ${DANAV} up postgres"
+    fi
+    # MongoDB takes over the folder's ownership when it first starts.
+    if [[ -d $DANAV_ROOT/data/mongo && ! -O $DANAV_ROOT/data/mongo ]]; then
+        warn "MongoDB is NOT part of backup-all. Back it up yourself with mongodump."
     fi
     if [[ ${#jobs[@]} -eq 0 && ${#bad[@]} -eq 0 ]]; then
         info "There are no databases to back up"
@@ -1169,7 +1179,7 @@ doctor_containers() {
             logs) optional+=(dozzle) ;;
             storage) optional+=(rustfs) ;;
             search) optional+=(meilisearch) ;;
-            dns | postgres | mariadb10 | mysql8 | php83 | php82 | php74) optional+=("$profile") ;;
+            dns | postgres | mariadb10 | mysql8 | memcached | mongo | php83 | php82 | php74) optional+=("$profile") ;;
             *) report FAIL "COMPOSE_PROFILES has an unknown profile: $profile" \
                 "Remove it from $ENV_FILE" ;;
         esac
@@ -1704,8 +1714,8 @@ cmd_up() {
         case $profile in
             php84) ;; # always on
             dns) want_dns=1 flags+=(--profile dns) ;;
-            mail | cache | tools | logs | storage | search | postgres | mariadb10 | mysql8 | php83 | php82 | php74) flags+=(--profile "$profile") ;;
-            *) die "Unknown profile '$profile'. Choose from: mail cache tools logs dns storage search postgres mariadb10 mysql8 php83 php82 php74" ;;
+            mail | cache | tools | logs | storage | search | postgres | mariadb10 | mysql8 | memcached | mongo | php83 | php82 | php74) flags+=(--profile "$profile") ;;
+            *) die "Unknown profile '$profile'. Choose from: mail cache tools logs dns storage search postgres mariadb10 mysql8 memcached mongo php83 php82 php74" ;;
         esac
     done
     if [[ $want_dns -eq 1 ]]; then prepare_dns; fi
@@ -1740,7 +1750,7 @@ running_profiles() {
             dozzle) echo logs ;;
             rustfs) echo storage ;;
             meilisearch) echo search ;;
-            postgres | dns | mariadb10 | mysql8 | php83 | php82 | php74) echo "$service" ;;
+            postgres | dns | mariadb10 | mysql8 | memcached | mongo | php83 | php82 | php74) echo "$service" ;;
         esac
     done
 }
@@ -2326,8 +2336,8 @@ complete_words() { # <words after danav...>
         return
     fi
     case $command in
-        up) printf '%s\n' mail cache tools logs dns storage search postgres mariadb10 mysql8 php83 php82 php74 ;;
-        logs) printf '%s\n' nginx php84 php83 php82 php74 mysql mariadb10 mysql8 mailpit redis adminer dozzle dns \
+        up) printf '%s\n' mail cache tools logs dns storage search postgres mariadb10 mysql8 memcached mongo php83 php82 php74 ;;
+        logs) printf '%s\n' nginx php84 php83 php82 php74 mysql mariadb10 mysql8 mailpit redis memcached mongo adminer dozzle dns \
             rustfs meilisearch postgres ;;
         new)
             if [[ $last == -* ]]; then
