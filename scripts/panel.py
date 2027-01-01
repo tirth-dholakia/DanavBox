@@ -29,6 +29,15 @@ LOG_SERVICES = (
     "mailpit adminer dozzle dns rustfs meilisearch"
 ).split()
 TYPES = ("php", "laravel", "wordpress")
+# What the page may run inside a project: the tool it needs, and the danav command.
+PROJECT_TOOLS = {
+    "composer-install": ("composer", ("composer", "install", "--no-interaction")),
+    "npm-install": ("npm", ("npm", "install")),
+    "pnpm-install": ("pnpm", ("pnpm", "install")),
+    "migrate": ("artisan", ("artisan", "migrate", "--no-interaction")),
+    "clear-cache": ("artisan", ("artisan", "optimize:clear")),
+}
+NODE_VERSIONS = ("lts", "24", "22", "20")
 # The same rule as "danav new". A name can never start with "-", so it is never an option.
 PROJECT_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 # The same rule as "danav db". It cannot start with "-" either.
@@ -91,7 +100,7 @@ def read_state():
         if kind == "running":
             state["running"].append(fields[0])
         elif kind == "project":
-            state["projects"].append(dict(zip(("name", "php", "url", "type"), fields)))
+            state["projects"].append(dict(zip(("name", "php", "url", "type", "tools", "node"), fields)))
         elif kind == "php":
             state["php"].append(fields[0])
         elif kind == "xdebug":
@@ -102,7 +111,28 @@ def read_state():
 
 
 def command_for(request):
-    """Turns a request from the page into a danav command, or raises ValueError."""
+    """Turns a request from the page into a danav command and its folder, or raises ValueError."""
+    action = request.get("action")
+    if action in ("tool", "node-use"):
+        target = request.get("target")
+        project = next((p for p in read_state()["projects"] if p["name"] == target), None)
+        if project:
+            # The name is one that danav listed, so this stays inside www.
+            folder = ROOT / "www" / project["name"]
+            tools = project["tools"].split()
+            if action == "tool" and request.get("tool") in PROJECT_TOOLS:
+                needed, command = PROJECT_TOOLS[request["tool"]]
+                if needed in tools:
+                    return danav(*command), folder
+            version = request.get("version")
+            if action == "node-use" and version in NODE_VERSIONS and ("npm" in tools or "pnpm" in tools):
+                return danav("node-use", version), folder
+        raise ValueError("That action is not allowed.")
+    return plain_command(request), ROOT
+
+
+def plain_command(request):
+    """The commands that run from DanavBox's own folder."""
     action = request.get("action")
     target = request.get("target")
     if action in ("restart", "down", "doctor") or (action == "up" and target is None):
@@ -156,19 +186,21 @@ class Job:
             self.running, self.command, self.output, self.code = True, "", "", None
             return True
 
-    def start(self, command):
+    def start(self, command, folder):
         self.command = " ".join(["./danav", *command[1:]])
-        threading.Thread(target=self._run, args=(command,), daemon=True).start()
+        if folder != ROOT:
+            self.command = f"cd {folder.relative_to(ROOT)} && ../../danav {' '.join(command[1:])}"
+        threading.Thread(target=self._run, args=(command, folder), daemon=True).start()
 
     def release(self):
         with self.lock:
             self.running = False
 
-    def _run(self, command):
+    def _run(self, command, folder):
         code = 1
         try:
             with subprocess.Popen(
-                command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                command, cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, errors="replace",
             ) as process:
                 for line in process.stdout:
@@ -281,12 +313,12 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(409, {"error": "Another command is still running."})
             return
         try:
-            command = command_for(request)
+            command, folder = command_for(request)
         except (ValueError, TypeError, RuntimeError, OSError, subprocess.TimeoutExpired) as error:
             JOB.release()
             self.reply(400, {"error": str(error)})
             return
-        JOB.start(command)
+        JOB.start(command, folder)
         self.reply(202, JOB.snapshot())
 
 

@@ -38,6 +38,7 @@ label { display: grid; gap: .2rem; }
 label.check { display: flex; align-items: center; gap: .4rem; }
 input:not([type="checkbox"]) { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: .25rem .6rem; width: 18rem; max-width: 100%; }
 .project { flex-wrap: wrap; }
+.tools { display: flex; flex-wrap: wrap; gap: .4rem; flex-basis: 100%; font-size: .85rem; }
 .project .muted { display: block; font-size: .85rem; overflow-wrap: anywhere; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; }
 ul { margin: 0; padding: 0; list-style: none; }
@@ -265,6 +266,8 @@ function render() {
             element("span", project.url, "muted"));
         row.className = "project";
         row.append(name, element("span", undefined, "grow"), select);
+        const tools = toolsFor(project);
+        if (tools) row.append(tools);
         return row;
     }));
     if (!$("new-php").options.length) {
@@ -285,6 +288,37 @@ function render() {
     for (const node of document.querySelectorAll("header button, #db-backup")) node.disabled = busy;
     $("db-submit").disabled = busy || !$("db-server").value;
     for (const node of document.querySelectorAll("#databases button")) node.disabled = busy;
+}
+
+// [tool it needs, action, button text, question to ask first]
+const TOOLS = [
+    ["composer", "composer-install", "composer install"], ["npm", "npm-install", "npm install"],
+    ["pnpm", "pnpm-install", "pnpm install"],
+    ["artisan", "migrate", "artisan migrate", "Run this project's migrations? They change its database."],
+    ["artisan", "clear-cache", "Clear caches"],
+];
+
+function toolsFor(project) {
+    const have = project.tools ? project.tools.split(" ") : [];
+    if (!have.length) return null;
+    const box = element("div", undefined, "tools");
+    for (const [needs, tool, text, confirm] of TOOLS) {
+        if (have.includes(needs)) {
+            box.append(button(text, `${text} in ${project.name}`,
+                { action: "tool", target: project.name, tool }, confirm));
+        }
+    }
+    if (have.includes("npm") || have.includes("pnpm")) {
+        const node = element("select");
+        node.setAttribute("aria-label", `Node.js version for ${project.name}`);
+        node.append(new Option(project.node ? `Node ${project.node}` : "Node (default)", ""));
+        for (const version of ["lts", "24", "22", "20"]) node.append(new Option(`Use Node ${version}`, version));
+        node.disabled = busy;
+        node.addEventListener("change", () =>
+            run({ action: "node-use", target: project.name, version: node.value }));
+        box.append(node);
+    }
+    return box;
 }
 
 // Running containers that have a log worth choosing.

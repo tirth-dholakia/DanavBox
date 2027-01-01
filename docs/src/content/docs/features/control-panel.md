@@ -13,6 +13,7 @@ From the page you can:
 
 - start and stop optional services
 - on the **Projects** page, see each project's type, folder and address, change its PHP version, and create a new PHP, Laravel or WordPress project
+- in a project, run `composer install`, `npm install` or `pnpm install`, `artisan migrate`, clear Laravel's caches, and choose the Node.js version. Only the buttons that fit the project's files are shown. These run the project's own code, so use them on projects you trust
 - turn Xdebug on or off for each running PHP version
 - on the **Databases** page, list and create databases, export one, or back up all of them into `data/backups`
 - on the **Logs** page, watch the last 200 lines of a running service's log
