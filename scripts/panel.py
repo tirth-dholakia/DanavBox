@@ -6,6 +6,7 @@ API call needs the token that is printed at start.
 import hmac
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -20,6 +21,9 @@ PROFILES = (
     "memcached mongo php83 php82 php81 php74"
 ).split()
 OUTPUT_LIMIT = 200_000
+TYPES = ("php", "laravel", "wordpress")
+# The same rule as "danav new". A name can never start with "-", so it is never an option.
+PROJECT_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 TOKEN = secrets.token_urlsafe(32)
 
 
@@ -40,7 +44,7 @@ def read_state():
         if kind == "running":
             state["running"].append(fields[0])
         elif kind == "project":
-            state["projects"].append(dict(zip(("name", "php", "url"), fields)))
+            state["projects"].append(dict(zip(("name", "php", "url", "type"), fields)))
         elif kind == "php":
             state["php"].append(fields[0])
         elif kind == "link":
@@ -56,6 +60,15 @@ def command_for(request):
         return danav(action)
     if action in ("up", "stop") and target in PROFILES:
         return danav(action, target)
+    if action == "new":
+        kind = request.get("type")
+        version = request.get("version")
+        database = request.get("database")
+        if (isinstance(target, str) and PROJECT_NAME.fullmatch(target) and kind in TYPES
+                and version in read_state()["php"] and isinstance(database, bool)):
+            # Never --force: the panel does not replace an existing project.
+            return danav("new", target, f"--type={kind}", f"--php={version}",
+                         "--db" if database else "--no-db")
     if action == "php-use":
         state = read_state()
         version = request.get("version")

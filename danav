@@ -1850,7 +1850,7 @@ cmd_stop() {
 
 # What the panel shows, one tab-separated record per line.
 cmd_panel_state() {
-    local service name version scheme=http port dns=0 host_suffix=.localhost
+    local service name version dir type scheme=http port dns=0 host_suffix=.localhost
     load_settings
     port=$(port_part "$(setting DANAV_HTTP_PORT 80)" 80)
     if has_cert; then scheme=https port=$(port_part "$(setting DANAV_HTTPS_PORT 443)" 443); fi
@@ -1867,7 +1867,12 @@ cmd_panel_state() {
     if [[ $dns -eq 1 ]]; then host_suffix=$SUFFIX; fi
     for version in "${PHP_VERSIONS[@]}"; do printf 'php\t%s\n' "$version"; done
     for name in $(projects); do
-        printf 'project\t%s\t%s\t%s://%s%s\n' "$name" "$(project_php "$name" 2>/dev/null)" "$scheme" "$name$host_suffix" "$port"
+        dir="$DANAV_ROOT/www/$name"
+        if [[ -f $dir/artisan ]]; then type=Laravel
+        elif [[ -f $dir/htdocs/wp-load.php ]]; then type=WordPress
+        else type=PHP
+        fi
+        printf 'project\t%s\t%s\t%s://%s%s\t%s\n' "$name" "$(project_php "$name" 2>/dev/null)" "$scheme" "$name$host_suffix" "$port" "$type"
     done
 }
 

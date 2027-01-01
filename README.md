@@ -168,8 +168,8 @@ Good to know:
 ./danav panel
 ```
 
-Open the address it prints in your browser. From there you can start and stop services, change a
-project's PHP version, run `doctor`, restart or stop DanavBox, and read each command's output.
+Open the address it prints in your browser. From there you can start and stop services, create
+projects on the Projects page, change a project's PHP version, run `doctor`, restart or stop DanavBox, and read each command's output.
 Press Ctrl+C in the terminal to close the panel.
 
 - It only listens on `127.0.0.1`, whatever `DANAV_BIND_IP` says. Change the port with
