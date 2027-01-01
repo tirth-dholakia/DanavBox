@@ -29,7 +29,9 @@ h2 { margin: 0 0 .6rem; font-size: 1rem; }
 nav { display: flex; gap: .5rem; margin-top: 1rem; }
 nav button[aria-pressed="true"] { border-color: var(--link); color: var(--link); font-weight: 600; }
 .stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
-[hidden] { display: none; }
+[hidden] { display: none !important; }
+.wide { grid-column: 1 / -1; }
+#log { height: 32rem; max-height: 70vh; }
 form { display: grid; gap: .6rem; justify-items: start; }
 form p { margin: -.4rem 0 0; font-size: .85rem; }
 label { display: grid; gap: .2rem; }
@@ -85,12 +87,48 @@ pre { margin: 0; max-height: 22rem; overflow: auto; white-space: pre-wrap; overf
     <nav aria-label="Pages">
         <button data-page="services" aria-pressed="true">Services</button>
         <button data-page="projects" aria-pressed="false">Projects</button>
+        <button data-page="databases" aria-pressed="false">Databases</button>
+        <button data-page="logs" aria-pressed="false">Logs</button>
     </nav>
     <p id="outdated" class="bad" role="status" hidden>DanavBox was updated. Restart the panel: press
         Ctrl+C in its terminal, run <code>./danav panel</code> again and open the new address.</p>
     <p id="error" class="bad" role="alert"></p>
     <div class="grid">
-        <div id="page-services"><section class="card"><h2>Services</h2><ul id="services"></ul></section></div>
+        <div id="page-services" class="stack">
+            <section class="card"><h2>Services</h2><ul id="services"></ul></section>
+            <section class="card"><h2>Xdebug</h2><ul id="xdebug"></ul></section>
+        </div>
+        <div id="page-databases" class="stack" hidden>
+            <section class="card">
+                <h2>Databases</h2>
+                <ul id="databases"><li class="muted">Loading</li></ul>
+                <button id="db-backup">Back up all</button>
+                <p class="muted">Exports and backups are saved in data/backups. MongoDB is not included.</p>
+            </section>
+            <section class="card">
+                <h2>New database</h2>
+                <form id="db-new">
+                    <label>Name
+                        <input id="db-name" required maxlength="64" autocomplete="off" spellcheck="false"
+                            pattern="[A-Za-z0-9_][A-Za-z0-9_\-]*">
+                    </label>
+                    <p class="muted">Letters, numbers, _ and -.</p>
+                    <label>Server <select id="db-server"></select></label>
+                    <button id="db-submit" disabled>Create database</button>
+                </form>
+            </section>
+        </div>
+        <div id="page-logs" class="stack wide" hidden>
+            <label class="check">Service <select id="log-service"></select></label>
+            <section class="terminal" aria-label="Service log">
+                <div class="titlebar">
+                    <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <h2 id="log-title">logs</h2>
+                    <span></span>
+                </div>
+                <pre id="log" tabindex="0"></pre>
+            </section>
+        </div>
         <div id="page-projects" class="stack" hidden>
             <section class="card"><h2>Projects</h2><ul id="projects"></ul></section>
             <section class="card">
@@ -233,7 +271,81 @@ function render() {
         for (const version of state.php) $("new-php").append(new Option(`PHP ${version}`, version));
     }
     $("new-submit").disabled = busy;
-    for (const node of document.querySelectorAll("header button")) node.disabled = busy;
+    $("xdebug").replaceChildren(...Object.entries(state.xdebug).map(([version, value]) => {
+        const on = value === "ON";
+        const row = element("li");
+        row.append(element("span", `PHP ${version}`), element("span", on ? "On" : "Off", on ? "on" : "off"),
+            element("span", undefined, "grow"), button(on ? "Turn off" : "Turn on",
+                `Turn Xdebug ${on ? "off" : "on"} for PHP ${version}`,
+                { action: "xdebug", target: version, value: on ? "off" : "on" }));
+        return row;
+    }));
+    if (!Object.keys(state.xdebug).length) $("xdebug").append(element("li", "No PHP version is running.", "muted"));
+    fillServices();
+    for (const node of document.querySelectorAll("header button, #db-backup")) node.disabled = busy;
+    $("db-submit").disabled = busy || !$("db-server").value;
+    for (const node of document.querySelectorAll("#databases button")) node.disabled = busy;
+}
+
+// Running containers that have a log worth choosing.
+function fillServices() {
+    const select = $("log-service");
+    const names = state.running;
+    if ([...select.options].map((o) => o.value).join() === names.join()) return;
+    const chosen = select.value;
+    select.replaceChildren(...names.map((name) => new Option(name)));
+    select.value = names.includes(chosen) ? chosen : names.includes("nginx") ? "nginx" : names[0] || "";
+}
+
+let readingLog = false;
+async function readLog() {
+    const service = $("log-service").value;
+    if ($("page-logs").hidden || document.hidden || readingLog) return;
+    const output = $("log");
+    if (!service) {
+        output.textContent = "Nothing is running.";
+        return;
+    }
+    readingLog = true;
+    try {
+        const data = await api(`/api/logs?service=${encodeURIComponent(service)}`);
+        if (service !== $("log-service").value) return;
+        const text = data.output || "This log is empty.";
+        // Left alone when unchanged, so that selected text stays selected.
+        if (output.textContent !== text) {
+            const atEnd = output.scrollTop + output.clientHeight >= output.scrollHeight - 4;
+            output.textContent = text;
+            if (atEnd) output.scrollTop = output.scrollHeight;
+        }
+        $("log-title").textContent = `logs: ${service}`;
+    } catch (error) {
+        output.textContent = error.message;
+    } finally {
+        readingLog = false;
+    }
+}
+
+async function readDatabases() {
+    if ($("page-databases").hidden) return;
+    const { servers } = await api("/api/databases");
+    const rows = [];
+    for (const server of servers) {
+        for (const name of server.databases) {
+            const row = element("li");
+            row.append(element("span", name), element("span", server.name, "muted"), element("span", undefined, "grow"),
+                button("Export", `Export ${name} from ${server.name}`,
+                    { action: "db-export", target: name, server: server.name }));
+            rows.push(row);
+        }
+    }
+    if (!rows.length) {
+        rows.push(element("li", servers.length ? "No databases yet." : "No database server is running.", "muted"));
+    }
+    $("databases").replaceChildren(...rows);
+    const chosen = $("db-server").value;
+    $("db-server").replaceChildren(...servers.map((server) => new Option(server.name)));
+    if (servers.some((server) => server.name === chosen)) $("db-server").value = chosen;
+    $("db-submit").disabled = busy || !servers.length;
 }
 
 function button(text, label, request, confirmText) {
@@ -285,6 +397,7 @@ async function follow() {
         show(job);
     }
     await refresh();
+    await readDatabases();
     return job.code === 0;
 }
 
@@ -310,11 +423,29 @@ function openPage(page) {
     }
     // Not kept in the address, because what follows # there is the token.
     sessionStorage.setItem("danav-page", page);
+    // The log page has its own terminal, so the command output would only get in the way.
+    document.querySelector(".side").hidden = page === "logs";
+    readDatabases().catch((error) => { $("error").textContent = error.message; });
+    readLog();
 }
 for (const node of document.querySelectorAll("nav button")) {
     node.addEventListener("click", () => openPage(node.dataset.page));
 }
-openPage(sessionStorage.getItem("danav-page") === "projects" ? "projects" : "services");
+const remembered = sessionStorage.getItem("danav-page");
+openPage(document.getElementById(`page-${remembered}`) ? remembered : "services");
+
+$("log-service").addEventListener("change", () => {
+    $("log").textContent = "";
+    readLog();
+});
+setInterval(readLog, 3000);
+$("db-backup").addEventListener("click", () => { if (!busy) run({ action: "db-backup-all" }); });
+$("db-new").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (busy || !$("db-server").value) return;
+    const created = await run({ action: "db-create", target: $("db-name").value, server: $("db-server").value });
+    if (created) $("db-new").reset();
+});
 
 // The name becomes a folder and a web address, so only a-z, 0-9 and hyphens can be used.
 function webName(text) {
@@ -350,7 +481,7 @@ for (const node of document.querySelectorAll("header button")) {
     });
 }
 
-refresh().then(follow).catch((error) => {
+refresh().then(follow).then(readLog).catch((error) => {
     $("summary").textContent = "";
     $("error").textContent = error.message;
 });

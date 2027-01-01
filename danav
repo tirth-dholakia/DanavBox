@@ -1850,7 +1850,7 @@ cmd_stop() {
 
 # What the panel shows, one tab-separated record per line.
 cmd_panel_state() {
-    local service name version dir type scheme=http port dns=0 host_suffix=.localhost
+    local service name version dir type state scheme=http port dns=0 host_suffix=.localhost
     load_settings
     port=$(port_part "$(setting DANAV_HTTP_PORT 80)" 80)
     if has_cert; then scheme=https port=$(port_part "$(setting DANAV_HTTPS_PORT 443)" 443); fi
@@ -1865,7 +1865,16 @@ cmd_panel_state() {
     done
     # Without DanavBox's DNS, only .localhost is sure to work in a browser.
     if [[ $dns -eq 1 ]]; then host_suffix=$SUFFIX; fi
-    for version in "${PHP_VERSIONS[@]}"; do printf 'php\t%s\n' "$version"; done
+    local active
+    active=$(running)
+    for version in "${PHP_VERSIONS[@]}"; do
+        printf 'php\t%s\n' "$version"
+        service=$(php_service "$version")
+        grep -qx "$service" <<<"$active" || continue
+        # The setting file is enough here; asking PHP itself would slow every refresh.
+        if grep -qs '^zend_extension=xdebug' "$XDEBUG/$service.ini"; then state=ON; else state=OFF; fi
+        printf 'xdebug\t%s\t%s\n' "$version" "$state"
+    done
     for name in $(projects); do
         dir="$DANAV_ROOT/www/$name"
         if [[ -f $dir/artisan ]]; then type=Laravel
