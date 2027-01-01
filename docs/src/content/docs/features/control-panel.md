@@ -7,7 +7,7 @@ description: Start services, change PHP versions and run doctor from a web page.
 danav panel
 ```
 
-Open the address it prints in your browser. Press Ctrl+C in the terminal to close the panel.
+Open the address it prints in your browser. Press Ctrl+C in the terminal to close the panel. After updating DanavBox, restart it; the page tells you when that is needed.
 
 From the page you can:
 

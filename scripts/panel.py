@@ -27,6 +27,23 @@ PROJECT_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 TOKEN = secrets.token_urlsafe(32)
 
 
+def panel_files():
+    """The server's code and the page, as they are on disk now."""
+    return Path(__file__).read_bytes(), PAGE.read_bytes()
+
+
+# An update can change both while this runs. The page is served as it was at the start, so that
+# it always matches the server, and the difference is reported.
+STARTED_WITH = panel_files()
+
+
+def outdated():
+    try:
+        return panel_files() != STARTED_WITH
+    except OSError:
+        return True
+
+
 def danav(*args):
     return [str(ROOT / "danav"), *args]
 
@@ -172,7 +189,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.refused(needs_token=False):
                 return
             nonce = secrets.token_urlsafe(16)
-            page = PAGE.read_text(encoding="utf-8").replace("__NONCE__", nonce)
+            page = STARTED_WITH[1].decode("utf-8").replace("__NONCE__", nonce)
             policy = (f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
                       "connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
             self.reply(200, page.encode(), "text/html; charset=utf-8",
@@ -184,7 +201,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, JOB.snapshot())
                 return
             try:
-                self.reply(200, read_state())
+                self.reply(200, {**read_state(), "outdated": outdated()})
             except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
                 self.reply(500, {"error": str(error)})
         else:

@@ -66,6 +66,8 @@ pre { margin: 0; max-height: 22rem; overflow: auto; white-space: pre-wrap; overf
         <button data-page="services" aria-pressed="true">Services</button>
         <button data-page="projects" aria-pressed="false">Projects</button>
     </nav>
+    <p id="outdated" class="bad" role="status" hidden>DanavBox was updated. Restart the panel: press
+        Ctrl+C in its terminal, run <code>./danav panel</code> again and open the new address.</p>
     <p id="error" class="bad" role="alert"></p>
     <div class="grid">
         <div id="page-services"><section class="card"><h2>Services</h2><ul id="services"></ul></section></div>
@@ -158,6 +160,7 @@ function render() {
     const key = JSON.stringify([state, busy]);
     if (key === drawn) return;
     drawn = key;
+    $("outdated").hidden = !state.outdated;
     const running = new Set(state.running);
     const up = running.has("nginx");
     $("summary").textContent = up ? "Running" : "Stopped";
