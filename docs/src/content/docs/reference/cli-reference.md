@@ -21,7 +21,7 @@ danav up [profiles...]
 
 Starts nginx, PHP 8.4 and MariaDB, plus:
 
-- the profiles you name: `mail`, `cache`, `tools`, `logs`, `dns`, `storage`, `search`, `postgres`, `php83`, `php82`, `php81`, `php74`
+- the profiles you name: `mail`, `cache`, `tools`, `logs`, `dns`, `storage`, `search`, `postgres`, `mariadb10`, `mysql8`, `memcached`, `mongo`, `php83`, `php82`, `php81`, `php74`
 - those in `COMPOSE_PROFILES` in `.env`
 - every PHP version your projects use
 
@@ -49,7 +49,7 @@ Recreates the running containers and applies `.env` changes. Optional services t
 danav status
 ```
 
-Shows the containers, project and proxy addresses, public shares, HTTPS and DNS. For optional services that are running, it shows their addresses, and the logins of RustFS, Meilisearch and PostgreSQL.
+Shows the containers, project and proxy addresses, public shares, HTTPS and DNS. For optional services that are running, it shows their addresses, and the logins of RustFS, Meilisearch, MongoDB and PostgreSQL.
 
 ### `logs`
 
@@ -59,7 +59,7 @@ danav logs [service]
 
 Shows the last 100 lines and follows new ones. Press Ctrl+C to stop. Without a service, it shows all of them.
 
-Services: `nginx`, `php84`, `php83`, `php82`, `php81`, `php74`, `mysql`, `mailpit`, `redis`, `adminer`, `dozzle`, `dns`, `rustfs`, `meilisearch`, `postgres`.
+Services: `nginx`, `php84`, `php83`, `php82`, `php81`, `php74`, `mysql`, `mailpit`, `redis`, `adminer`, `dozzle`, `dns`, `rustfs`, `meilisearch`, `postgres`, `mariadb10`, `mysql8`, `memcached`, `mongo`.
 
 ### `doctor`
 
@@ -67,7 +67,7 @@ Services: `nginx`, `php84`, `php83`, `php82`, `php81`, `php74`, `mysql`, `mailpi
 danav doctor
 ```
 
-Checks Docker, settings, containers, ports, HTTPS, DNS, the database, the Node.js tools and your proxies, and shows a fix for each problem. It changes nothing. It exits with an error if a check fails, but not for warnings, so scripts can use it.
+Checks Docker, settings, containers, ports, HTTPS, DNS, the database, the Node.js tools and your proxies, and shows a fix for each problem. It warns about [default passwords](/DanavBox/getting-started/configuration/#default-passwords). It changes nothing. It exits with an error if a check fails, but not for warnings, so scripts can use it.
 
 ### `update`
 
@@ -212,7 +212,9 @@ danav db <command>
 | `import <name> <file>` | Import a `.sql` or `.sql.gz` file, creating the database if needed. |
 | `export <name> [file] [--gzip]` | Export a database. Default file: `./<name>-<date>-<time>.sql` |
 | `shell [name]` | Open the MariaDB prompt. |
-| `backup-all [folder]` | Save every MariaDB database, and PostgreSQL's if it is running, as `.sql.gz`. Default folder: `data/backups/<date>-<time>` |
+| `backup-all [folder]` | Save every database of the MariaDB, MySQL and PostgreSQL servers that are running, as `.sql.gz`. MongoDB is not included. Default folder: `data/backups/<date>-<time>` |
+
+Add `--server=mariadb10` or `--server=mysql8` to use an [extra server](/DanavBox/services/databases/#database-versions). `backup-all` takes no `--server`.
 | `gui` | Start Adminer if needed, and open it in the browser. |
 
 See [Databases](/DanavBox/services/databases/) for examples.

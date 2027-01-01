@@ -1,6 +1,6 @@
 ---
 title: Optional services
-description: Add Mailpit, Redis, Adminer, Dozzle, S3 storage, search, PostgreSQL or another PHP version with Compose profiles.
+description: Add Mailpit, Redis, Adminer, Dozzle, S3 storage, search, PostgreSQL, MongoDB, Memcached, other database versions or another PHP version with Compose profiles.
 ---
 
 `danav up` starts nginx, PHP 8.4 and MariaDB. Everything else is a Compose profile, which stays off until you ask for it or a project needs it.
@@ -14,6 +14,10 @@ description: Add Mailpit, Redis, Adminer, Dozzle, S3 storage, search, PostgreSQL
 | `storage` | [RustFS](/DanavBox/services/storage-search-postgresql/#s3-storage-with-rustfs), S3-compatible storage | `danav_rustfs` |
 | `search` | [Meilisearch](/DanavBox/services/storage-search-postgresql/#search-with-meilisearch) | `danav_meilisearch` |
 | `postgres` | [PostgreSQL](/DanavBox/services/storage-search-postgresql/#postgresql) | `danav_postgres` |
+| `mariadb10` | [MariaDB 10.11](/DanavBox/services/databases/#database-versions) | `danav_mariadb10` |
+| `mysql8` | [MySQL 8.0](/DanavBox/services/databases/#database-versions) | `danav_mysql8` |
+| `mongo` | [MongoDB](/DanavBox/services/mongodb-memcached/) | `danav_mongo` |
+| `memcached` | [Memcached](/DanavBox/services/mongodb-memcached/#memcached) | `danav_memcached` |
 | `dns` | dnsmasq for [wildcard DNS](/DanavBox/features/wildcard-dns/) | `danav_dns` |
 | `php83` | PHP 8.3 | `danav_php83` |
 | `php82` | PHP 8.2 | `danav_php82` |
@@ -94,6 +98,7 @@ These are the ports DanavBox opens on your PC. You can [change them in `.env`](/
 | 9001 | RustFS's web console | `DANAV_S3_CONSOLE_PORT` |
 | 7700 | Meilisearch | `DANAV_MEILI_PORT` |
 | 5432 | PostgreSQL | `DANAV_PG_PORT` |
+| 27017 | MongoDB | `DANAV_MONGO_PORT` |
 | 53 (TCP and UDP) | DNS | `DANAV_DNS_PORT` |
 
-MariaDB, Redis, PHP and Mailpit's SMTP port are not opened on your PC.
+MariaDB, MySQL, Redis, Memcached, PHP and Mailpit's SMTP port are not opened on your PC.

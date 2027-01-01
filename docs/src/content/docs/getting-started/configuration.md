@@ -65,6 +65,8 @@ Changing `DANAV_UID`, `DANAV_GID` or `DANAV_NODE_VERSION` builds new PHP images 
 - Do not switch between MariaDB and MySQL images with existing data.
 :::
 
+The [extra servers](/DanavBox/services/databases/#database-versions) `mariadb10` and `mysql8` use the same password.
+
 ## S3, search and PostgreSQL
 
 These ports are always on `127.0.0.1`.
@@ -85,11 +87,36 @@ These ports are always on `127.0.0.1`.
 
 The PostgreSQL user, password and database are only applied when `data/postgres` is first created. See [S3, search and PostgreSQL](/DanavBox/services/storage-search-postgresql/).
 
+## MongoDB
+
+| Variable | Default | What it does |
+|---|---|---|
+| `DANAV_MONGO_IMAGE` | `mongo:8` | MongoDB image. |
+| `DANAV_MONGO_PORT` | `27017` | MongoDB port, on `DANAV_BIND_IP`. |
+| `DANAV_MONGO_USER` | `danav` | MongoDB user. |
+| `DANAV_MONGO_PASSWORD` | `danav` | Password of that user. |
+
+The user and password are only applied when `data/mongo` is first created. See [MongoDB and Memcached](/DanavBox/services/mongodb-memcached/).
+
+## Default passwords
+
+The passwords in `.env.example` are public. `danav doctor` warns while a running service still uses one. It reads `.env`, so it does not notice a server that still has the old password.
+
+To change one, use letters and numbers, edit `.env` and run `danav restart`. The databases and MongoDB keep their own copy from the first start, so change it there **before** editing `.env`, and update the projects that use it:
+
+| Server | Open a shell | Then run |
+|---|---|---|
+| `mysql`, `mariadb10`, `mysql8` | `danav db shell` (add `--server=...` for the extras) | `ALTER USER 'root'@'localhost' IDENTIFIED BY 'newpass'; ALTER USER 'root'@'%' IDENTIFIED BY 'newpass';` |
+| `postgres` | `docker exec -it danav_postgres psql -U postgres` | `ALTER USER postgres PASSWORD 'newpass';` |
+| `mongo` | `docker exec -it danav_mongo mongosh -u danav -p danav` | `db.getSiblingDB('admin').changeUserPassword('danav', 'newpass')` |
+
+`DANAV_DB_ROOT_PASSWORD` is shared, so change it on every server you have data in.
+
 ## Services that always start
 
 | Variable | Default | What it does |
 |---|---|---|
-| `COMPOSE_PROFILES` | empty | [Optional services](/DanavBox/services/optional-profiles/) to start every time, separated by commas: `mail`, `cache`, `tools`, `logs`, `dns`, `storage`, `search`, `postgres`, `php83`, `php82`, `php81`, `php74`. |
+| `COMPOSE_PROFILES` | empty | [Optional services](/DanavBox/services/optional-profiles/) to start every time, separated by commas: `mail`, `cache`, `tools`, `logs`, `dns`, `storage`, `search`, `postgres`, `mariadb10`, `mysql8`, `memcached`, `mongo`, `php83`, `php82`, `php81`, `php74`. |
 
 For example:
 
